@@ -64,7 +64,7 @@
       <button id="mobile-menu" class="icon-button menu-button" aria-label="打开菜单"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <a class="brand" href="#" aria-label="康师复首页"><span class="brand-mark" aria-hidden="true">复</span><span><b>康师复</b></span></a>
       <div class="breadcrumb"><span id="section-label">患者端</span><b id="page-label">今日训练</b></div>
-      <div class="top-actions"><button id="theme-toggle" class="icon-button" aria-label="切换深色模式"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></button><button id="open-messages" class="notification-button" aria-label="打开在线沟通"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><i id="message-count">0</i></button></div>
+      <div class="top-actions"><button id="theme-toggle" class="icon-button" aria-label="切换深色模式"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></button><button id="open-care-requests" class="notification-button" aria-label="查看关联申请"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg><i id="care-request-count" class="empty">0</i></button><button id="open-messages" class="notification-button" aria-label="打开在线沟通"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><i id="message-count">0</i></button></div>
     </header>
     <aside class="sidebar">
       <a class="brand" href="#"><span class="brand-mark">复</span><span><b>康师复</b><small>康复协作</small></span></a>
@@ -203,7 +203,7 @@
     <header><div><p class="eyebrow">在线沟通</p><h2 id="message-title">与康复师沟通</h2></div><button class="dialog-close" type="button" data-close-messages aria-label="关闭">×</button></header>
     <div id="message-contacts" class="message-contacts"></div>
     <div id="message-thread" class="message-thread" aria-live="polite"></div>
-    <form id="message-form" class="message-compose"><input id="message-input" maxlength="180" placeholder="输入消息…" aria-label="输入消息" required><button class="primary-button" type="submit">发送</button></form>
+    <form id="message-form" class="message-compose"><input id="message-input" maxlength="1000" placeholder="输入消息…" aria-label="输入消息" required><button class="primary-button" type="submit">发送</button></form>
   </dialog>
   <dialog id="training-video-dialog" class="guide-dialog"><button id="close-training-video" class="dialog-close" aria-label="关闭视频">×</button><h2>本次训练视频</h2><p id="video-playback-status" role="status"></p><video id="saved-training-video" controls playsinline style="width:100%;max-height:65vh"></video><p>摄像头原始无声录像；角度与提醒请结合本次报告查看。</p></dialog>
   <dialog id="training-report-dialog" class="guide-dialog training-report" aria-labelledby="training-report-title">
