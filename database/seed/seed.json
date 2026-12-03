@@ -6,8 +6,7 @@
   "users": [
     {"institution": "demo", "role": "admin",     "username": "admin",   "password": "admin123", "display_name": "系统管理员"},
     {"institution": "demo", "role": "therapist", "username": "dr.lin",  "password": "lin123",   "display_name": "林康复师"},
-    {"institution": "demo", "role": "patient",   "username": "p.zhang", "password": "zhang123", "display_name": "张先生"},
-    {"institution": "demo", "role": "patient",   "username": "p.wu",    "password": "wu123",    "display_name": "吴女士"}
+    {"institution": "demo", "role": "patient",   "username": "p.zhang", "password": "zhang123", "display_name": "张先生"}
   ],
   "exercises": [
     {"code": "SLR",       "name": "直腿抬高", "joint": "髋/膝", "metric": "hip_angle",  "direction": "up",   "camera_side": "side",  "description": "仰卧，患侧膝伸直抬腿至目标角度，停留后缓慢放下。关键指标：髋屈曲角、膝伸直度。"},
@@ -256,11 +255,7 @@
     {"username": "p.zhang", "institution": "demo", "therapist": "dr.lin",
      "surgery_type": "ACL 重建（右）", "surgery_date": "2026-07-28", "affected_side": "R", "phase": "术后 6 周，中期",
      "baseline": {"knee_flex_max": 82, "knee_ext_deficit": 6, "note": "基线由康复师 8/25 门诊测量"},
-     "notes": "上下楼梯仍有不稳感，训练时注意膝内扣。"},
-    {"username": "p.wu", "institution": "demo", "therapist": "dr.lin",
-     "surgery_type": "全膝关节置换（左）", "surgery_date": "2026-08-10", "affected_side": "L", "phase": "术后 4 周，早期",
-     "baseline": {"knee_flex_max": 70, "knee_ext_deficit": 10, "note": "基线 9/1 复诊测量"},
-     "notes": "疼痛耐受较低，每组间隔可延长。"}
+     "notes": "上下楼梯仍有不稳感，训练时注意膝内扣。"}
   ],
   "plans": [
     {"patient": "p.zhang", "therapist": "dr.lin", "title": "术后 6-8 周计划", "start_date": "2026-09-01", "end_date": "2026-09-21", "days_per_week": 5,
@@ -270,12 +265,6 @@
        {"exercise_code": "KNEE_FLEX", "sets": 3, "reps": 10, "target_angle": 100, "min_valid_angle": 120, "rest_sec": 60},
        {"exercise_code": "SQUAT",     "sets": 2, "reps": 8,  "target_angle": 90,  "min_valid_angle": 110, "rest_sec": 90, "notes": "扶墙可，不加负重"},
        {"exercise_code": "STS",       "sets": 2, "reps": 8,  "target_angle": 170, "min_valid_angle": 160, "rest_sec": 60}
-     ]},
-    {"patient": "p.wu", "therapist": "dr.lin", "title": "术后 4-6 周计划", "start_date": "2026-09-03", "end_date": "2026-09-17", "days_per_week": 6,
-     "goal_text": "膝屈曲达到 90°，直腿抬高能稳定保持 3 秒",
-     "items": [
-       {"exercise_code": "SLR",       "sets": 3, "reps": 8,  "target_angle": 40, "min_valid_angle": 25, "rest_sec": 60},
-       {"exercise_code": "KNEE_FLEX", "sets": 3, "reps": 8,  "target_angle": 90, "min_valid_angle": 120, "rest_sec": 90}
      ]}
   ],
   "history": [
@@ -302,13 +291,6 @@
       {"exercise_code": "KNEE_FLEX", "reps_done": 10, "reps_valid": 10, "peak_angle_max": 96, "quality_score": 82, "compensation_count": 0, "breakdown": {"completion": 30, "amplitude": 20, "posture": 20, "tempo": 6, "stability": 6}},
       {"exercise_code": "SQUAT", "reps_target": 8, "reps_done": 8, "reps_valid": 8, "peak_angle_max": 102, "quality_score": 79, "compensation_count": 1, "breakdown": {"completion": 30, "amplitude": 17, "posture": 19, "tempo": 7, "stability": 6}},
       {"exercise_code": "STS", "reps_target": 8, "reps_done": 8, "reps_valid": 7, "peak_angle_max": 168, "quality_score": 75, "compensation_count": 1, "breakdown": {"completion": 26, "amplitude": 19, "posture": 17, "tempo": 7, "stability": 6}}
-    ]},
-    {"patient": "p.wu", "date": "2026-09-03", "pain": 5, "items": [
-      {"exercise_code": "KNEE_FLEX", "reps_target": 8, "reps_done": 8, "reps_valid": 4, "peak_angle_max": 72, "quality_score": 52, "compensation_count": 3, "breakdown": {"completion": 15, "amplitude": 10, "posture": 15, "tempo": 6, "stability": 6}}
-    ]},
-    {"patient": "p.wu", "date": "2026-09-04", "pain": 4, "items": [
-      {"exercise_code": "KNEE_FLEX", "reps_target": 8, "reps_done": 8, "reps_valid": 5, "peak_angle_max": 75, "quality_score": 58, "compensation_count": 2, "breakdown": {"completion": 19, "amplitude": 12, "posture": 16, "tempo": 6, "stability": 5}},
-      {"exercise_code": "SLR", "reps_target": 8, "reps_done": 8, "reps_valid": 6, "peak_angle_max": 33, "quality_score": 64, "compensation_count": 2, "breakdown": {"completion": 22, "amplitude": 14, "posture": 16, "tempo": 6, "stability": 6}}
     ]}
   ]
 }

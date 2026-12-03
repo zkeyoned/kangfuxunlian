@@ -1,8 +1,13 @@
-"""Explicit local demo setup. Never reset existing accounts or patient data."""
+"""Explicit local demo setup. Never reset existing accounts or patient data.
+
+2026-12-03 起演示账号只保留张先生（p.zhang）和林康复师（dr.lin），
+由 database/seed/seed.json 直接创建。本脚本不再新建其他演示患者，
+保留入口只为兼容旧文档与已有环境，不会覆盖任何账号。
+"""
 from contextlib import closing
 import db
 
-DEMO_PATIENTS=[('p.zhaomin','zhao123','赵敏'),('p.linyuqing','linyu123','林雨晴'),('p.zhouqiming','zhou123','周启明')]
+DEMO_PATIENTS = []
 
 def provision(con):
     with con:

@@ -1,0 +1,10 @@
+-- 008 · verify_codes 增加发送结果列（只新增列，不删不改已有列）。
+-- 取值：success / failed；旧记录为 NULL（当时未记录发送结果）。
+--
+-- SQLite 不支持 ADD COLUMN IF NOT EXISTS，而 backend/db.py 的 init_db() 每次启动都会把
+-- backend/migrations/*.sql 重跑一遍，因此这里不能直接写 ALTER TABLE（第二次启动会报
+-- duplicate column name）。实际加列由 backend/db.py 的 ensure_columns() 用 PRAGMA 判断后
+-- 执行；新库在 007_verify_codes.sql 的 CREATE TABLE 里已经包含该列。
+--
+-- 参考语义（已有旧库手工补列时才需要执行）：
+--   ALTER TABLE verify_codes ADD COLUMN send_status TEXT;

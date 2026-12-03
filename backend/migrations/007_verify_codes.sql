@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS verify_codes (
   expires_at  TEXT NOT NULL,                       -- 本地时间，10 分钟有效
   attempts    INTEGER NOT NULL DEFAULT 0,
   used        INTEGER NOT NULL DEFAULT 0,
+  send_status TEXT,                                -- success / failed，发送结果（008 新增列；旧库由 db.ensure_columns 补）
   created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS ix_verify_codes_account ON verify_codes(account, purpose, used, id);
