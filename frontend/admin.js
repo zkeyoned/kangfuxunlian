@@ -117,26 +117,121 @@ $$(".admin-tab").forEach((button) => button.addEventListener("click", () => {
   if (tab === "audit") loadAudit();
 }));
 
-/* ---------- 概览 ---------- */
-async function loadOverview() {
-  try {
-    const data = await api("/admin/overview");
-    $("#overview-cards").innerHTML = [
-      card("患者数", data.patients), card("康复师数", data.therapists),
-      card("停用账号", data.disabled), card("已关联患者-康复师", data.linked_pairs, "对"),
-      card("消息条数", data.messages, "只给数量，不展示内容")
-    ].join("");
-    $("#overview-activity").innerHTML = `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>指标</th><th>今天</th><th>最近 7 天</th></tr></thead><tbody>
-      <tr><td data-label="指标">新注册</td><td data-label="今天">${data.today.registrations}</td><td data-label="最近 7 天">${data.week.registrations}</td></tr>
-      <tr><td data-label="指标">登录过的人数</td><td data-label="今天">${data.today.logins}</td><td data-label="最近 7 天">${data.week.logins}</td></tr>
-      <tr><td data-label="指标">训练次数</td><td data-label="今天">${data.today.sessions}</td><td data-label="最近 7 天">${data.week.sessions}</td></tr>
-      <tr><td data-label="指标">生成的报告数</td><td data-label="今天">${data.today.reports}</td><td data-label="最近 7 天">${data.week.reports}</td></tr>
-    </tbody></table></div>`;
-    $("#overview-status").textContent = "";
-  } catch (error) { $("#overview-status").textContent = error.message; }
+/* ---------- 概览仪表盘 ---------- */
+const dash = { days: 30, series: "活跃人数", data: null, timer: null };
+const ROLE_CN = { patient: "患者", therapist: "康复师" };
+
+function ago(text) {
+  if (!text) return "";
+  const t = new Date(text.replace(" ", "T")), s = (Date.now() - t.getTime()) / 1000;
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} 天前`;
+  return text.slice(0, 10);
 }
 
-/* ---------- 用户列表 ---------- */
+function spark(values) {
+  const w = 120, h = 32, max = Math.max(1, ...values), n = values.length;
+  const pts = values.map((v, i) => `${(i / Math.max(1, n - 1) * w).toFixed(1)},${(h - 3 - v / max * (h - 6)).toFixed(1)}`).join(" ");
+  return `<svg class="dash-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+
+function delta(now, prev) {
+  const d = now - prev;
+  if (!now && !prev) return `<span class="dash-delta flat">近两周都没有</span>`;
+  const cls = d > 0 ? "up" : d < 0 ? "down" : "flat";
+  const arrow = d > 0 ? "↑" : d < 0 ? "↓" : "→";
+  return `<span class="dash-delta ${cls}">${arrow} ${Math.abs(d)}</span><span class="dash-delta-note">本周 ${now} · 上周 ${prev}</span>`;
+}
+
+function renderKpis(kpis) {
+  const notes = ["本周新注册", "本周新注册", "比上周", "比上周"];
+  $("#dash-kpis").innerHTML = kpis.map((k, i) => `<div class="dash-kpi">
+    <div class="dash-kpi-top"><span>${escapeHtml(k.label)}</span>${spark(k.spark)}</div>
+    <strong>${escapeHtml(k.value)}<small>${escapeHtml(k.unit || "")}</small></strong>
+    <div class="dash-kpi-foot"><em>${notes[i]}</em>${delta(k.week, k.prev_week)}</div></div>`).join("");
+}
+
+function renderChart() {
+  const d = dash.data; if (!d) return;
+  const names = ["活跃人数", "注册", "训练次数", "短信"];
+  $("#dash-series").innerHTML = names.map((n) => `<button type="button" data-series="${n}" class="${n === dash.series ? "on" : ""}">${n}</button>`).join("");
+  const days = d.days, n = days.length;
+  const stacks = dash.series === "短信" ? [d.series["短信成功"], d.series["短信失败"]] : [d.series[dash.series]];
+  const totals = days.map((_, i) => stacks.reduce((s, arr) => s + (arr[i] || 0), 0));
+  const max = Math.max(1, ...totals), nice = max <= 4 ? 4 : Math.ceil(max / 4) * 4;
+  const W = 720, H = 220, L = 30, B = 24, T = 10, pw = W - L - 6, ph = H - B - T, bw = pw / n;
+  let g = "";
+  for (let k = 0; k <= 4; k++) {
+    const y = T + ph - ph * k / 4;
+    g += `<line x1="${L}" x2="${W - 6}" y1="${y}" y2="${y}" class="grid"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" class="ax">${Math.round(nice * k / 4)}</text>`;
+  }
+  const cls = dash.series === "短信" ? ["bar", "bar bad"] : ["bar"];
+  days.forEach((day, i) => {
+    let base = T + ph;
+    stacks.forEach((arr, si) => {
+      const v = arr[i] || 0; if (!v) return;
+      const h = ph * v / nice; base -= h;
+      g += `<rect x="${(L + i * bw + bw * 0.18).toFixed(1)}" y="${base.toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="2" class="${cls[si]}"><title>${day}：${dash.series === "短信" ? (si ? "失败 " : "成功 ") : ""}${v}</title></rect>`;
+    });
+    const step = n <= 7 ? 1 : n <= 31 ? 5 : 15;
+    if (i % step === 0 || i === n - 1) g += `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" class="ax">${day.slice(5).replace("-", "/")}</text>`;
+  });
+  const sum = totals.reduce((a, b) => a + b, 0);
+  const legend = dash.series === "短信"
+    ? `<span><i class="lg ok"></i>成功</span><span><i class="lg bad"></i>失败</span><span>本月短信约 ¥${d.sms_cost_month}</span>`
+    : `<span>${n} 天合计 ${sum}</span>`;
+  $("#dash-chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${dash.series}趋势">${g}</svg><div class="dash-legend">${legend}</div>`;
+}
+
+function renderFunnel(steps) {
+  const top = Math.max(1, steps[0].n);
+  $("#dash-funnel").innerHTML = steps.map((s, i) => {
+    const pct = Math.round(s.n / top * 100), prev = i ? steps[i - 1].n : null;
+    const conv = prev ? `${Math.round(s.n / Math.max(1, prev) * 100)}% 留下 · 流失 ${Math.max(0, prev - s.n)}` : "起点";
+    return `<div class="dash-fn"><div class="dash-fn-l"><b>${escapeHtml(s.label)}</b><span>${conv}</span></div>
+      <div class="dash-fn-bar"><i style="width:${Math.max(pct, s.n ? 3 : 0)}%"></i></div><strong>${s.n}</strong></div>`;
+  }).join("");
+}
+
+function renderLists(d) {
+  $("#dash-attention").innerHTML = d.attention.length
+    ? d.attention.map((a) => `<li class="att ${a.level}" ${a.tab ? `data-goto="${a.tab}"` : ""}><i></i><span>${escapeHtml(a.text)}</span>${a.tab ? "<em>去看 ›</em>" : ""}</li>`).join("")
+    : `<li class="att ok"><i></i><span>一切正常：短信、登录、识别服务都没有异常</span></li>`;
+  $("#dash-signups").innerHTML = d.signups.length ? d.signups.map((u) => `<li><div><b>${escapeHtml(u.name)}</b><span class="admin-pill">${ROLE_CN[u.role] || u.role}</span>
+      ${u.role === "patient" ? `<span class="admin-pill ${u.linked ? "on" : ""}">${u.linked ? "已关联" : "未关联"}</span><span class="admin-pill ${u.trained ? "on" : ""}">${u.trained ? "练过" : "还没练"}</span>` : ""}</div>
+      <small>${escapeHtml(u.account)} · ${ago(u.time)}</small></li>`).join("") : `<li><small>还没有人注册</small></li>`;
+  $("#dash-feed").innerHTML = d.feed.length ? d.feed.map((f) => `<li><time>${ago(f.time)}</time><b>${escapeHtml(f.name)}</b><span class="admin-pill">${ROLE_CN[f.role] || f.role}</span><span>${escapeHtml(f.text)}</span></li>`).join("") : `<li><small>暂无动态</small></li>`;
+}
+
+async function loadOverview() {
+  try {
+    const d = await api(`/admin/dashboard?days=${dash.days}`);
+    dash.data = d;
+    $("#dash-time").textContent = `数据截至 ${d.time.slice(5, 16)} · 每分钟自动刷新 · 只统计数量，不含消息内容和密码`;
+    renderKpis(d.kpis); renderChart(); renderFunnel(d.funnel); renderLists(d);
+    $("#overview-status").textContent = "";
+  } catch (error) { $("#overview-status").textContent = error.message; }
+  clearTimeout(dash.timer);
+  dash.timer = setTimeout(() => { if ($("#panel-overview").classList.contains("active") && adminToken) loadOverview(); }, 60000);
+}
+
+$("#dash-range").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-days]"); if (!b) return;
+  dash.days = Number(b.dataset.days);
+  $$("#dash-range button").forEach((x) => x.classList.toggle("on", x === b));
+  loadOverview();
+});
+$("#dash-series").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-series]"); if (!b) return;
+  dash.series = b.dataset.series; renderChart();
+});
+$("#dash-attention").addEventListener("click", (e) => {
+  const li = e.target.closest("[data-goto]"); if (!li) return;
+  const tab = document.querySelector(`.admin-tab[data-tab="${li.dataset.goto}"]`); if (tab) tab.click();
+});
+
 async function loadUsers(role) {
   const state = userState[role];
   const status = $(`#${role}-status`);

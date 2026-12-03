@@ -67,6 +67,122 @@ def install_routes(app, get_con, current_user):
             "time": db.now(),
         }
 
+    # ---------- 概览仪表盘：趋势、漏斗、需要注意、最近注册与动态 ----------
+    ACTION_TEXT = {
+        "login": "登录", "register": "注册", "training_report.save": "完成一次训练并保存报告",
+        "training_selection.save": "选了训练动作", "visual_plan.published": "发布了康复方案",
+        "care.request": "发出关联申请", "care.accept": "接受了关联", "care.unlink": "解除了关联",
+        "password.reset": "通过验证码重置了密码", "login.fail": "登录失败",
+    }
+
+    def _days(n: int) -> list:
+        start = date.today() - timedelta(days=n - 1)
+        return [(start + timedelta(days=i)).isoformat() for i in range(n)]
+
+    def _series(con, sql: str, days: list) -> list:
+        rows = {r["d"]: r["n"] for r in con.execute(sql, (days[0],))}
+        return [rows.get(d, 0) for d in days]
+
+    @app.get("/api/v1/admin/dashboard")
+    def dashboard(days: int = 30, user=Depends(admin), con=Depends(get_con)):
+        days = max(7, min(90, days))
+        ds = _days(days)
+        reg = _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM users WHERE role IN ('patient','therapist') AND created_at>=? GROUP BY d", ds)
+        active = _series(con, "SELECT substr(a.created_at,1,10) d, COUNT(DISTINCT a.user_id) n FROM audit_logs a JOIN users u ON u.id=a.user_id "
+                              "WHERE u.role IN ('patient','therapist') AND a.action NOT LIKE 'admin.%' AND a.action<>'login.fail' AND a.created_at>=? GROUP BY d", ds)
+        rep = _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM training_reports WHERE created_at>=? GROUP BY d", ds)
+        ses = _series(con, "SELECT substr(started_at,1,10) d, COUNT(*) n FROM sessions WHERE status='finished' AND started_at>=? GROUP BY d", ds)
+        train = [a + b for a, b in zip(rep, ses)]
+        sms_ok = _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM verify_codes WHERE send_status='success' AND created_at>=? GROUP BY d", ds)
+        sms_bad = _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM verify_codes WHERE send_status='failed' AND created_at>=? GROUP BY d", ds)
+
+        def wk(series):            # 最近 7 天合计、前 7 天合计
+            return sum(series[-7:]), sum(series[-14:-7])
+
+        n_pat = count(con, "SELECT COUNT(*) AS n FROM users WHERE role='patient' AND is_active=1")
+        n_thr = count(con, "SELECT COUNT(*) AS n FROM users WHERE role='therapist' AND is_active=1")
+        n_link = count(con, "SELECT COUNT(*) AS n FROM patients p JOIN users u ON u.id=p.user_id WHERE u.is_active=1 AND p.therapist_id IS NOT NULL")
+        since7 = (date.today() - timedelta(days=6)).isoformat()
+        act7 = count(con, "SELECT COUNT(DISTINCT a.user_id) AS n FROM audit_logs a JOIN users u ON u.id=a.user_id WHERE u.role IN ('patient','therapist') "
+                          "AND a.action NOT LIKE 'admin.%' AND a.action<>'login.fail' AND a.created_at>=?", (since7,))
+        reg_patients = [r["patient_id"] for r in con.execute(
+            "SELECT p.id patient_id FROM patients p JOIN users u ON u.id=p.user_id WHERE u.is_active=1 AND u.role='patient'")]
+        trained_sql = ("SELECT COUNT(DISTINCT pid) AS n FROM (SELECT patient_id pid, created_at t FROM training_reports UNION ALL "
+                       "SELECT patient_id, started_at FROM sessions WHERE status='finished') x JOIN patients p ON p.id=x.pid "
+                       "JOIN users u ON u.id=p.user_id WHERE u.is_active=1 AND u.role='patient' AND x.t>=?")
+        funnel = [
+            {"label": "注册的患者", "n": len(reg_patients)},
+            {"label": "关联了康复师", "n": n_link},
+            {"label": "至少训练过一次", "n": count(con, trained_sql, ("0000",))},
+            {"label": "最近 7 天还在练", "n": count(con, trained_sql, (since7,))},
+        ]
+
+        # 需要注意
+        attention = []
+        day_ago = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+        bad = count(con, "SELECT COUNT(*) AS n FROM verify_codes WHERE send_status='failed' AND created_at>=?", (day_ago,))
+        if bad:
+            attention.append({"level": "bad", "text": f"最近 24 小时有 {bad} 条验证码短信发送失败", "tab": "sms"})
+        snap = auth_codes.login_security_snapshot()
+        if snap.get("locked"):
+            attention.append({"level": "warn", "text": f"现在有 {len(snap['locked'])} 个账号或 IP 因密码输错太多被锁", "tab": "security"})
+        fails = count(con, "SELECT COUNT(*) AS n FROM audit_logs WHERE action='login.fail' AND created_at>=?", (day_ago,))
+        if fails >= 10:
+            attention.append({"level": "warn", "text": f"最近 24 小时登录失败 {fails} 次，留意有没有人在试密码", "tab": "security"})
+        try:
+            with urllib.request.urlopen(os.environ.get("REHAB_VISION_HEALTH_URL", "http://127.0.0.1:8803/healthz"), timeout=1.5) as r:
+                vok = r.status == 200
+        except Exception:
+            vok = False
+        if not vok:
+            attention.append({"level": "bad", "text": "识别服务连不上，用户现在没法用服务器识别", "tab": "service"})
+        un = count(con, "SELECT COUNT(*) AS n FROM alerts WHERE acknowledged_at IS NULL")
+        if un:
+            attention.append({"level": "warn", "text": f"{un} 条训练提醒还没有康复师处理", "tab": None})
+        three = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S")
+        lonely = count(con, "SELECT COUNT(*) AS n FROM patients p JOIN users u ON u.id=p.user_id WHERE u.is_active=1 AND u.role='patient' "
+                            "AND p.therapist_id IS NULL AND u.created_at<?", (three,))
+        if lonely:
+            attention.append({"level": "info", "text": f"{lonely} 个患者注册超过 3 天还没关联康复师", "tab": "patients"})
+        pend = count(con, "SELECT COUNT(*) AS n FROM care_requests WHERE status='pending' AND created_at<?", (day_ago,))
+        if pend:
+            attention.append({"level": "info", "text": f"{pend} 个关联申请超过 24 小时没人处理", "tab": None})
+
+        signups = [{
+            "name": r["display_name"], "account": mask_phone(r["username"]), "role": r["role"], "time": r["created_at"],
+            "linked": bool(r["tid"]), "trained": bool(r["trained"]),
+        } for r in con.execute(
+            "SELECT u.display_name, u.username, u.role, u.created_at, p.therapist_id tid, "
+            "(SELECT 1 FROM training_reports t WHERE t.patient_id=p.id LIMIT 1) trained "
+            "FROM users u LEFT JOIN patients p ON p.user_id=u.id WHERE u.role IN ('patient','therapist') ORDER BY u.id DESC LIMIT 8")]
+        feed = [{
+            "name": r["display_name"], "role": r["role"], "time": r["created_at"],
+            "text": ACTION_TEXT.get(r["action"], r["action"]),
+        } for r in con.execute(
+            "SELECT a.action, a.created_at, u.display_name, u.role FROM audit_logs a JOIN users u ON u.id=a.user_id "
+            "WHERE u.role IN ('patient','therapist') AND a.action NOT LIKE 'admin.%' ORDER BY a.id DESC LIMIT 15")]
+
+        def kpi(label, value, series, unit=""):
+            now7, prev7 = wk(series)
+            return {"label": label, "value": value, "unit": unit, "spark": series, "week": now7, "prev_week": prev7}
+
+        return {
+            "days": ds,
+            "kpis": [
+                kpi("患者", n_pat, _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM users WHERE role='patient' AND created_at>=? GROUP BY d", ds)),
+                kpi("康复师", n_thr, _series(con, "SELECT substr(created_at,1,10) d, COUNT(*) n FROM users WHERE role='therapist' AND created_at>=? GROUP BY d", ds)),
+                kpi("近 7 天活跃", act7, active, "人"),
+                kpi("近 7 天训练", sum(train[-7:]), train, "次"),
+            ],
+            "series": {"注册": reg, "活跃人数": active, "训练次数": train,
+                       "短信成功": sms_ok, "短信失败": sms_bad},
+            "sms_cost_month": round(SMS_UNIT_PRICE * count(con, "SELECT COUNT(*) AS n FROM verify_codes WHERE send_status='success' AND created_at>=?",
+                                                          (date.today().replace(day=1).isoformat(),)), 2),
+            "funnel": funnel, "attention": attention, "signups": signups, "feed": feed,
+            "linked_pairs": n_link, "messages": count(con, "SELECT COUNT(*) AS n FROM care_messages"),
+            "time": db.now(),
+        }
+
     @app.get("/api/v1/admin/users")
     def users(role: str = "patient", q: str = "", page: int = 1, user=Depends(admin), con=Depends(get_con)):
         if role not in ("patient", "therapist"):

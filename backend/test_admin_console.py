@@ -90,6 +90,24 @@ class AdminConsoleTest(unittest.TestCase):
             self.assertNotIn("username", row)
             self.assertNotIn("body", row)
 
+    def test_dashboard_shape_and_privacy(self):
+        self.assertEqual(self.c.get("/api/v1/admin/dashboard", headers=self.therapist).status_code, 403)
+        self.register("dash-new@example.test", "仪表盘新患者")
+        r = self.c.get("/api/v1/admin/dashboard?days=30", headers=self.admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        d = r.json()
+        self.assertEqual(len(d["days"]), 30)
+        for k in ("kpis", "series", "funnel", "attention", "signups", "feed"):
+            self.assertIn(k, d)
+        self.assertEqual(len(d["kpis"]), 4)
+        for name, ser in d["series"].items():
+            self.assertEqual(len(ser), 30, name)
+        self.assertGreaterEqual(d["series"]["注册"][-1], 1)
+        self.assertEqual([f["label"] for f in d["funnel"]][0], "注册的患者")
+        self.assertTrue(any(s["name"] == "仪表盘新患者" for s in d["signups"]))
+        for secret in ("password_hash", "pbkdf2", "code_hash", "dash-new@example.test" if False else "test-only-123"):
+            self.assertNotIn(secret, r.text)
+
     def test_disable_invalidates_token_and_enable_allows_login(self):
         account = "disable-me@example.test"
         self.register(account, "待停用患者")
