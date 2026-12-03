@@ -68,10 +68,18 @@ def init_db(seed: bool = True) -> None:
     con.executescript(SCHEMA.read_text(encoding="utf-8"))
     for migration in sorted((ROOT / "backend" / "migrations").glob("*.sql")):
         con.executescript(migration.read_text(encoding="utf-8"))
+    ensure_columns(con)
     con.commit()
     if fresh and seed and SEED.exists():
         load_seed(con, json.loads(SEED.read_text(encoding="utf-8")))
     con.close()
+
+
+def ensure_columns(con) -> None:
+    """SQLite 没有 ADD COLUMN IF NOT EXISTS：给已存在的库补新增列，新库同样走一遍。"""
+    cols = {row[1] for row in con.execute("PRAGMA table_info(patient_training_selection)")}
+    if "doses_json" not in cols:
+        con.execute("ALTER TABLE patient_training_selection ADD COLUMN doses_json TEXT")
 
 
 def load_seed(con, s: dict) -> None:
