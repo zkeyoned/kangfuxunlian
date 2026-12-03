@@ -221,6 +221,9 @@ let stoppingTraining=null;
 const captureCanvas=document.createElement("canvas");
 let selectedLoginRole="patient";
 let selectedRegisterRole="patient";
+let authConfig={require_verify:false};
+let rememberedAccount="";
+try{rememberedAccount=localStorage.getItem("kangshifu_last_account")||""}catch(error){}
 let pendingTrainingId=null;
 let careConversations=[];
 let careMessages=[];
@@ -423,7 +426,8 @@ function setRole(kind,role){
 function showAuthScreen(screen){
   $("#login-screen").classList.toggle("hidden",screen!=="login");
   $("#register-screen").classList.toggle("hidden",screen!=="register");
-  if(screen==="register")$("#register-name").focus();else $("#login-account").focus();
+  $("#forgot-screen").classList.toggle("hidden",screen!=="forgot");
+  if(screen==="register")$("#register-name").focus();else if(screen==="forgot")$("#forgot-account").focus();else $("#login-account").focus();
 }
 
 function openGuide(id){
@@ -1006,6 +1010,10 @@ document.addEventListener("click",async event=>{
   const registerRole=event.target.closest("[data-register-role]");if(registerRole)setRole("register",registerRole.dataset.registerRole);
   if(event.target.closest("#show-register"))showAuthScreen("register");
   if(event.target.closest("#show-login"))showAuthScreen("login");
+  if(event.target.closest("#show-forgot")){setFormMessage("#forgot-error","",true);const login=$("#login-account").value.trim();if(login&&!$("#forgot-account").value)$("#forgot-account").value=login;showAuthScreen("forgot")}
+  if(event.target.closest("#forgot-back-login"))showAuthScreen("login");
+  const toggle=event.target.closest("[data-toggle-password]");
+  if(toggle){const input=document.getElementById(toggle.dataset.togglePassword);if(input){const show=input.type==="password";input.type=show?"text":"password";toggle.textContent=show?"隐藏":"显示";toggle.setAttribute("aria-pressed",String(show));toggle.setAttribute("aria-label",show?"隐藏密码":"显示密码")}}
   const nav=event.target.closest("[data-page]"); if(nav)gotoPage(nav.dataset.page);
   const direct=event.target.closest("[data-goto]"); if(direct)gotoPage(direct.dataset.goto);
   const training=event.target.closest("[data-train]"); if(training)openGuide(training.dataset.train);
@@ -1023,7 +1031,7 @@ document.addEventListener("click",async event=>{
   const picker=event.target.closest(".picker-item"); if(picker){picker.classList.toggle("selected");picker.querySelector("button").textContent=picker.classList.contains("selected")?"✓":"+";renderSelectedSummary();$("#save-state").textContent="有未保存更改"}
   if(event.target.closest("#save-draft"))await persistVisualPlan("draft");
   if(event.target.closest("#publish-plan"))await persistVisualPlan("published");
-  if(event.target.closest("#logout")){closeTrainingPlayback();await closeTraining();clearInterval(reportPoll);try{await api("/auth/logout",{method:"POST"})}catch(error){}apiToken="";sessionStorage.removeItem("kangshifu_api_token");await closeTraining();if($("#message-dialog").open)$("#message-dialog").close();$("#training-report-dialog").close();lastTrainingReport=null;$("#view-last-report").hidden=true;currentUser=null;careConversations=[];careMessages=[];activeCarePatientId=null;careRequestCount=0;selfTrainingSelection=null;selfSelectionSignature=null;selfSelectionLoaded=false;updateMessageBadge();$("#app-shell").classList.add("hidden");showAuthScreen("login");$("#login-form").reset();setRole("login","patient");$("#login-error").textContent=""}
+  if(event.target.closest("#logout")){closeTrainingPlayback();await closeTraining();clearInterval(reportPoll);try{await api("/auth/logout",{method:"POST"})}catch(error){}apiToken="";sessionStorage.removeItem("kangshifu_api_token");await closeTraining();if($("#message-dialog").open)$("#message-dialog").close();$("#training-report-dialog").close();lastTrainingReport=null;$("#view-last-report").hidden=true;currentUser=null;careConversations=[];careMessages=[];activeCarePatientId=null;careRequestCount=0;selfTrainingSelection=null;selfSelectionSignature=null;selfSelectionLoaded=false;updateMessageBadge();$("#app-shell").classList.add("hidden");showAuthScreen("login");$("#login-form").reset();setRole("login","patient");$("#login-error").textContent="";if(typeof restoreRememberedAccount==="function")restoreRememberedAccount()}
   if(event.target.closest("#mobile-menu"))$(".sidebar").classList.toggle("mobile-open");
   if(event.target.closest(".sidebar-backdrop"))$(".sidebar").classList.remove("mobile-open");
 });
@@ -1032,8 +1040,13 @@ $("#login-form").addEventListener("submit",async event=>{
   event.preventDefault();
   const account=$("#login-account").value.trim();
   const password=$("#login-password").value;
-  const button=event.currentTarget.querySelector('[type="submit"]');button.disabled=true;
-  $("#login-error").textContent="正在登录…";
+  setFieldError("#login-account-error","");
+  setFieldError("#login-password-error","");
+  setFormMessage("#login-error","",true);
+  if(!account){setFieldError("#login-account-error","请输入手机号、邮箱或登录账号。");const el=$("#login-account");if(el&&typeof el.focus==="function")el.focus();return}
+  if(!password)setFieldError("#login-password-error","请输入密码。");
+  const button=event.currentTarget.querySelector('[type="submit"]');const label=button.textContent;
+  button.disabled=true;button.textContent="登录中…";
   try{
     const result=await api("/auth/login",{method:"POST",auth:false,body:{username:account,password}});
     if(result.user.role!==selectedLoginRole){
@@ -1041,27 +1054,60 @@ $("#login-form").addEventListener("submit",async event=>{
       throw new Error("账号身份与所选登录端不一致，请切换登录身份");
     }
     apiToken=result.token;sessionStorage.setItem("kangshifu_api_token",apiToken);
+    rememberAccount(account);
     $("#login-error").textContent="";$("#login-password").value="";enterApp(apiUser(result.user));
     try{await syncBackendData();showToast("登录成功")}catch(error){showToast(`已登录，工作台数据暂未加载：${error.message}`)}
-  }catch(error){if(error.code==="PASSWORD_RESET_REQUIRED")openPasswordReset(account);apiToken="";sessionStorage.removeItem("kangshifu_api_token");$("#login-error").textContent=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.status===401?"账号或密码不正确。旧版仅在浏览器保存的账号，请先重新注册。":error.message}
-  finally{button.disabled=false}
+  }catch(error){
+    if(error.code==="PASSWORD_RESET_REQUIRED")openPasswordReset(account);
+    apiToken="";sessionStorage.removeItem("kangshifu_api_token");
+    const message=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.status===401?"账号或密码不正确。旧版仅在浏览器保存的账号，请先重新注册。":error.message;
+    if(error.status===401){setFieldError("#login-password-error","账号或密码不正确。");setFormMessage("#login-error",message,false)}
+    else if(error.status===429){setFieldError("#login-password-error",error.message);setFormMessage("#login-error",message,false)}
+    else setFormMessage("#login-error",message,true);
+  }
+  finally{button.disabled=false;button.textContent=label}
 });
+
+function rememberAccount(account){rememberedAccount=account;try{localStorage.setItem("kangshifu_last_account",account)}catch(error){}}
+function setFieldError(selector,message){const el=$(selector);if(el)el.textContent=message||""}
+function setFormMessage(selector,message,visible=true){const el=$(selector);if(!el)return;el.textContent=message||"";if(el.classList)el.classList.toggle("hidden",visible===false)}
+function verifyRequired(){return typeof authConfig!=="undefined"&&!!authConfig.require_verify}
+function passwordIssue(value){
+  const length=Array.from(value).length;
+  if(length<5||length>15)return "密码长度需为5–15位。";
+  if(!/[A-Za-z]/.test(value))return "密码还需要包含字母。";
+  if(!/[0-9]/.test(value))return "密码还需要包含数字。";
+  return "";
+}
 
 $("#register-form").addEventListener("submit",async event=>{
   event.preventDefault();
-  const name=$("#register-name").value.trim();const identifier=$("#register-account").value.trim().toLowerCase();const password=$("#register-password").value;
-  if(!name){$("#register-error").textContent="请填写用户名。";return}
-  if(!(/^[1][3-9]\d{9}$/.test(identifier)||/^\S+@\S+\.\S+$/.test(identifier))){$("#register-error").textContent="请输入有效的手机号或邮箱。";return}
-  if(name.length>50){$("#register-error").textContent="姓名不超过50字。";return}
-  if(!passwordCompliant(password)){$("#register-error").textContent="密码须为5–15位，且同时包含字母和数字，请重新设置。";return}
-  if(password!==$("#register-confirm").value){$("#register-error").textContent="两次输入的密码不一致。";return}
-  const button=event.currentTarget.querySelector('[type="submit"]');button.disabled=true;
-  $("#register-error").textContent="正在创建账号…";
+  const name=$("#register-name").value.trim();const identifier=$("#register-account").value.trim().toLowerCase();const password=$("#register-password").value;const confirm=$("#register-confirm").value;const code=$("#register-code").value.trim();
+  ["#register-name-error","#register-account-error","#register-password-error","#register-confirm-error","#register-code-error","#register-code-hint"].forEach(id=>setFieldError(id,""));
+  setFormMessage("#register-error","",true);
+  let valid=true;
+  if(!name){setFieldError("#register-name-error","请填写用户名。");valid=false}
+  else if(name.length>50){setFieldError("#register-name-error","姓名不超过50字。");valid=false}
+  if(!(/^[1][3-9]\d{9}$/.test(identifier)||/^\S+@\S+\.\S+$/.test(identifier))){setFieldError("#register-account-error","请输入有效的手机号或邮箱。");valid=false}
+  const issue=passwordIssue(password);
+  if(issue){setFieldError("#register-password-error",issue);setFormMessage("#register-error","密码须为5–15位，且同时包含字母和数字，请重新设置。",false);valid=false}
+  else if(password!==confirm){setFieldError("#register-confirm-error","两次输入的密码不一致。");setFormMessage("#register-error","两次输入的密码不一致。",false);valid=false}
+  if(verifyRequired()&&!code){setFieldError("#register-code-error","请输入6位验证码。");setFormMessage("#register-error","请输入验证码。",false);valid=false}
+  if(!valid){const firstBad=["#register-name-error","#register-account-error","#register-password-error","#register-confirm-error","#register-code-error"].find(id=>$(id)?.textContent);if(firstBad){const target=$(firstBad.replace("-error",""));if(target&&typeof target.focus==="function")target.focus()}return}
+  const button=event.currentTarget.querySelector('[type="submit"]');const label=button.textContent;
+  button.disabled=true;button.textContent="注册中…";
   try{
-    const result=await api("/auth/register",{method:"POST",auth:false,body:{username:identifier,password,display_name:name,role:selectedRegisterRole}});
-    $("#register-error").textContent="";$("#register-form").reset();setRole("register","patient");setRole("login",result.role);showAuthScreen("login");$("#login-account").value=result.username;$("#login-password").value="";$("#login-error").textContent="注册成功，请输入密码登录。";showToast("注册成功");
-  }catch(error){$("#register-error").textContent=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.message}
-  finally{button.disabled=false}
+    const body={username:identifier,password,display_name:name,role:selectedRegisterRole};
+    if(verifyRequired())body.verify_code=code;
+    const result=await api("/auth/register",{method:"POST",auth:false,body});
+    $("#register-form").reset();setRole("register","patient");setRole("login",result.role);showAuthScreen("login");rememberAccount(result.username);
+    $("#login-account").value=result.username;$("#login-password").value="";setFormMessage("#login-error","注册成功，请输入密码登录。",true);showToast("注册成功");
+  }catch(error){
+    const message=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.message;
+    setFormMessage("#register-error",message,true);
+    if(/验证码/.test(message))setFieldError("#register-code-error",message);
+  }
+  finally{button.disabled=false;button.textContent=label}
 });
 
 $("#message-form").addEventListener("submit",async event=>{
@@ -1080,6 +1126,84 @@ $("#message-form").addEventListener("submit",async event=>{
   }catch(error){if(currentUser?.id===uid)showToast(error.message)}
   finally{careMessageBusy=false;button.disabled=false}
 });
+
+// ---------- 验证码与找回密码 ----------
+function clearFieldErrors(selectors,messageSelector){
+  selectors.forEach(id=>setFieldError(id,""));
+  if(messageSelector)setFormMessage(messageSelector,"",true);
+}
+function startSendCountdown(button,seconds=60){
+  if(!button)return;
+  let left=Math.max(1,Number(seconds)||60);
+  const original="发送验证码";
+  clearInterval(button._codeTimer);
+  button.disabled=true;button.textContent=`${left} 秒后重发`;
+  button._codeTimer=setInterval(()=>{
+    left-=1;
+    if(left<=0){clearInterval(button._codeTimer);button.disabled=false;button.textContent=original}
+    else button.textContent=`${left} 秒后重发`;
+  },1000);
+}
+async function requestCode(account,purpose,button,errorSelector,hintSelector){
+  const value=account.trim();const normalized=value.includes("@")?value.toLowerCase():value;
+  setFieldError(errorSelector,"");setFieldError(hintSelector,"");
+  if(!(/^[1][3-9]\d{9}$/.test(normalized)||/^\S+@\S+\.\S+$/.test(normalized))){setFieldError(errorSelector,"请输入有效的手机号或邮箱。");return}
+  const label=button.textContent;button.disabled=true;button.textContent="发送中…";
+  try{
+    const result=await api("/auth/codes/send",{method:"POST",auth:false,body:{account:normalized,purpose}});
+    setFieldError(hintSelector,result.message||"如果账号存在，验证码已发送");
+    startSendCountdown(button,60);
+  }catch(error){
+    const message=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.message;
+    setFieldError(errorSelector,message);
+    const wait=/请 (\d+) 秒/.exec(message);
+    if(wait)startSendCountdown(button,Number(wait[1]));
+    else{button.disabled=false;button.textContent=label}
+  }
+}
+$("#send-register-code").addEventListener("click",()=>requestCode(
+  $("#register-account").value,"register",$("#send-register-code"),"#register-account-error","#register-code-hint"));
+$("#send-forgot-code").addEventListener("click",()=>requestCode(
+  $("#forgot-account").value,"reset",$("#send-forgot-code"),"#forgot-account-error","#forgot-code-hint"));
+
+$("#forgot-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const account=$("#forgot-account").value.trim();const normalized=account.includes("@")?account.toLowerCase():account;
+  const code=$("#forgot-code").value.trim();const password=$("#forgot-password").value;const confirm=$("#forgot-confirm").value;
+  clearFieldErrors(["#forgot-account-error","#forgot-code-error","#forgot-password-error","#forgot-confirm-error"],"#forgot-error");
+  setFieldError("#forgot-status","");
+  let valid=true;
+  if(!(/^[1][3-9]\d{9}$/.test(normalized)||/^\S+@\S+\.\S+$/.test(normalized))){setFieldError("#forgot-account-error","请输入注册时的手机号或邮箱。");valid=false}
+  if(!/^\d{6}$/.test(code)){setFieldError("#forgot-code-error","请输入6位数字验证码。");valid=false}
+  const issue=passwordIssue(password);
+  if(issue){setFieldError("#forgot-password-error",issue);valid=false}
+  if(password!==confirm){setFieldError("#forgot-confirm-error","两次输入的新密码不一致。");valid=false}
+  if(!valid){const firstBad=["#forgot-account-error","#forgot-code-error","#forgot-password-error","#forgot-confirm-error"].find(id=>$(id)?.textContent);if(firstBad){const target=$(firstBad.replace("-error",""));if(target&&typeof target.focus==="function")target.focus()}return}
+  const button=$("#forgot-submit");const label=button.textContent;button.disabled=true;button.textContent="重置中…";
+  try{
+    await api("/auth/password/reset",{method:"POST",auth:false,body:{account:normalized,code,new_password:password}});
+    $("#forgot-form").reset();setFormMessage("#forgot-error","",true);
+    rememberAccount(normalized);$("#login-account").value=normalized;$("#login-password").value="";
+    setFormMessage("#login-error","密码已重置，请用新密码登录。",true);
+    showAuthScreen("login");showToast("密码已重置");
+  }catch(error){
+    const message=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.message;
+    if(/验证码/.test(message))setFieldError("#forgot-code-error",message);
+    else setFormMessage("#forgot-error",message,true);
+  }finally{button.disabled=false;button.textContent=label}
+});
+
+async function loadAuthConfig(){
+  try{const data=await api("/auth/config",{auth:false});authConfig={...authConfig,require_verify:!!data.require_verify}}
+  catch(error){authConfig={...authConfig,require_verify:false}}
+  const field=$("#register-code-field");if(!field)return;
+  field.classList.toggle("hidden",!authConfig.require_verify);
+  const input=$("#register-code");if(input)input.required=!!authConfig.require_verify;
+}
+function restoreRememberedAccount(){
+  const input=$("#login-account");
+  if(input&&rememberedAccount)input.value=rememberedAccount;
+}
 
 $("#condition-select").addEventListener("change",event=>{$("#summary-condition").textContent=event.target.value;$("#save-state").textContent="有未保存更改";showToast(`已切换为${event.target.value}方案，可重新选择推荐动作`)});
 $("#theme-toggle").addEventListener("click",()=>{const dark=document.documentElement.dataset.theme!=="dark";document.documentElement.dataset.theme=dark?"dark":"light";showToast(dark?"已切换深色模式":"已切换浅色模式")});
@@ -1494,3 +1618,7 @@ function startRemoteFrames(){
   }
   capture();
 }
+
+// 登录页初始化：记住上次账号，按后端配置决定是否显示注册验证码。
+if(typeof restoreRememberedAccount==="function")restoreRememberedAccount();
+if(typeof loadAuthConfig==="function")loadAuthConfig();
