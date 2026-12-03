@@ -54,7 +54,7 @@ exercises.find(e=>e.id==="supine").note="仰卧，非训练腿屈膝支撑，训
 exercises.find(e=>e.id==="supine").flow="侧面拍摄并标定床面 → 仰卧、另一腿屈膝 → 训练腿伸直抬起 → 联合保持 → 缓慢放下";
 exercises.find(e=>e.id==="stand").note="双脚踩稳，上身稍向前，慢慢站起来；站稳后把臀部往后送，慢慢坐回。起立前倾是正常过程。按所选辅助方式完成，不为计次强行站直。先坐稳标定，再舒适站稳标定并人工确认，最后坐回开始。";
 Object.assign(exercises.find(e=>e.id==="squat"),{flow:"双手扶稳 → 缓慢屈膝下蹲 → 短暂停留 → 慢慢站回",note:"固定水平侧面拍摄，让肩、髋、膝、踝可见。双手扶稳椅背或固定台面，双脚约髋宽；先舒适站稳2秒。慢慢下蹲至设定目标附近，允许正常前倾，不追求蹲得更深。短暂停留后慢慢站回。"});
-let patientTrainingSource="empty",selfTrainingSelection=null,selfSelectionSignature=null;
+let patientTrainingSource="empty",selfTrainingSelection=null,selfSelectionSignature=null,selfSelectionLoaded=false;
 let visualPlan=null,visualPlanUser=null,activePrescriptionSnapshot=null,planLoadGeneration=0;
 function defaultTargets(id){return {target_deg:{seated:170,supine:30,squat:30,stand:165}[id],hold_s:{seated:1,supine:5,squat:1,stand:1}[id],return_s:1,rest_s:30}}
 function availableExercises(){return exercises.filter(ex=>patientTrainingSource!=="empty"&&ex.planSelected)}
@@ -102,6 +102,8 @@ async function syncVisualPlan(){
  if(visualPlanUser===uid&&visualPlan?.id===p.id)return true;
  visualPlan=p;visualPlanUser=uid;patientSide=p.side;patientTrainingSource="prescribed";selfSelectionSignature=null;
  exercises.forEach(ex=>{const item=p.items.find(i=>i.exercise_id===ex.id);ex.planSelected=!!item;delete ex.targets;if(item){ex.groups=ex.recommendedGroups=item.sets;ex.reps=ex.recommendedReps=item.reps;ex.dose=`${item.sets} 组 × ${item.reps} 次`;ex.targets=Object.fromEntries(['target_deg','hold_s','return_s','rest_s'].map(k=>[k,item[k]]));ex.done=false;ex.ruleVersion=item.rule_version||null}});
+ await ensureSelfSelection(uid);if(uid!==currentUser?.id)return false;
+ applySavedDoses();
  renderExercises();$(".plan-stamp strong").textContent=`${p.title} · 版本 ${p.id}`;$(".plan-stamp small").textContent=`${p.side==='left'?'左腿':'右腿'} · ${p.phase} · 每周 ${p.days_per_week}天、每日${p.daily_sessions}次、${p.duration_weeks}周；疼痛达到${p.pain_pause_score}/10请暂停并联系康复师（需本人反馈） · ${p.notes||'暂无额外建议'}`;
  return true;
 }
@@ -220,16 +222,50 @@ const captureCanvas=document.createElement("canvas");
 let selectedLoginRole="patient";
 let selectedRegisterRole="patient";
 let pendingTrainingId=null;
-let activePatientName="林雨晴";
-let messages=[];
-try{messages=JSON.parse(localStorage.getItem("kangshifu_messages")||"[]")}catch(error){messages=[]}
-if(!messages.length)messages=[{id:"seed-1",patient:"林雨晴",from:"therapist",text:"今天训练后如果疼痛超过 5 分，请在这里告诉我。",time:"今天 09:36",readByPatient:false,readByTherapist:true}];
+let careConversations=[];
+let careMessages=[];
+let activeCarePatientId=null;
+let careMessageBusy=false;
+let careRequestCount=0;
 
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[char]))}
 
+function clampDose(value,limit){return Math.max(1,Math.min(limit,Math.round(Number(value)||1)))}
+
+function normalizeDoses(raw){
+  const out={};
+  for(const ex of exercises){const dose=raw?.[ex.id];if(!dose)continue;out[ex.id]={groups:clampDose(dose.groups,20),reps:clampDose(dose.reps,100)}}
+  return out;
+}
+
+function applySavedDoses(){
+  const doses=selfTrainingSelection?.doses;if(!doses)return false;
+  let changed=false;
+  exercises.forEach(ex=>{const dose=doses[ex.id];if(!dose)return;ex.groups=clampDose(dose.groups,20);ex.reps=clampDose(dose.reps,100);ex.dose=`${ex.groups} 组 × ${ex.reps} 次`;changed=true});
+  return changed;
+}
+
+let doseSaveTimer=null;
 function saveDosePreferences(){
+  if(!currentUser||currentUser.role!=="patient")return;
+  clearTimeout(doseSaveTimer);
+  doseSaveTimer=setTimeout(()=>{persistDoses().catch(()=>{})},500);
+}
+
+async function persistDoses(){
+  if(!currentUser||currentUser.role!=="patient")return;
+  const uid=currentUser.id;
+  let selection=selfTrainingSelection;
+  if(!selfSelectionLoaded){
+    try{const data=await api("/me/training-selection");if(currentUser?.id!==uid)return;selection=data.selection;selfTrainingSelection=selection;selfSelectionLoaded=true}
+    catch(error){return}
+  }
   const doses=Object.fromEntries(exercises.map(ex=>[ex.id,{groups:ex.groups,reps:ex.reps}]));
-  try{localStorage.setItem(`kangji_doses:${currentUser.id}`,JSON.stringify(doses))}catch(error){}
+  try{
+    const data=await api("/me/training-selection",{method:"PUT",body:{condition:selection?.condition??null,exercise_ids:selection?.exercise_ids??[],doses}});
+    if(currentUser?.id!==uid)return;
+    selfTrainingSelection=data.selection;
+  }catch(error){if(currentUser?.id===uid)showToast(`训练量同步到账号失败：${error.message}`)}
 }
 
 // Scheduling estimates only; hold/rest match the current live service.
@@ -400,42 +436,104 @@ function openGuide(id){
   $("#exercise-guide-dialog").showModal();
 }
 
-function saveMessages(){try{localStorage.setItem("kangshifu_messages",JSON.stringify(messages))}catch(error){}}
-
 function updateMessageBadge(){
   if(!currentUser)return;
-  const unread=messages.filter(message=>currentUser.role==="patient"?message.patient===currentUser.name&&message.from==="therapist"&&!message.readByPatient:message.from==="patient"&&!message.readByTherapist).length;
+  const unread=careConversations.reduce((sum,item)=>sum+(item.unread||0),0);
   $("#message-count").textContent=unread;$("#message-count").classList.toggle("empty",unread===0);
+}
+
+function updateCareRequestBadge(){
+  const badge=$("#care-request-count");if(!badge)return;
+  badge.textContent=careRequestCount;badge.classList.toggle("empty",careRequestCount===0);
+}
+
+function activeConversation(){return careConversations.find(item=>item.patient_id===activeCarePatientId)||null}
+
+function messageTime(value){
+  if(!value)return "";
+  const date=new Date(String(value).replace(" ","T"));
+  if(Number.isNaN(date.getTime()))return value;
+  const now=new Date(),sameDay=date.toDateString()===now.toDateString();
+  const time=`${String(date.getHours()).padStart(2,"0")}:${String(date.getMinutes()).padStart(2,"0")}`;
+  return sameDay?`今天 ${time}`:`${date.getMonth()+1}月${date.getDate()}日 ${time}`;
 }
 
 function renderMessageContacts(){
   if(currentUser?.role!=="therapist"){$("#message-contacts").innerHTML="";return}
-  const names=therapistPatients.map(p=>p.display_name);
-  $("#message-contacts").innerHTML=names.map(name=>{const unread=messages.filter(message=>message.patient===name&&message.from==="patient"&&!message.readByTherapist).length;return `<button type="button" class="${name===activePatientName?"active":""}" data-message-contact="${name}">${name}${unread?`<i>${unread}</i>`:""}</button>`}).join("");
+  $("#message-contacts").innerHTML=careConversations.map(item=>`<button type="button" class="${item.patient_id===activeCarePatientId?"active":""}" data-message-contact="${item.patient_id}">${escapeHtml(item.patient_name)}${item.unread?`<i>${item.unread}</i>`:""}</button>`).join("");
 }
 
 function renderMessages(){
-  const conversation=messages.filter(message=>message.patient===activePatientName);
-  $("#message-title").textContent=currentUser.role==="therapist"?`与${activePatientName}沟通`:`与陈晓雯康复师沟通`;
-  $("#message-thread").innerHTML=conversation.length?conversation.map(message=>{const mine=message.from===currentUser.role;const sender=message.from==="therapist"?"康复师":"患者";return `<article class="message-bubble ${mine?"mine":""}"><span>${sender} · ${escapeHtml(message.time)}</span><p>${escapeHtml(message.text)}</p></article>`}).join(""):'<p class="empty-thread">还没有消息，可以从这里开始沟通。</p>';
+  const conversation=activeConversation();
+  $("#message-title").textContent=conversation?(currentUser.role==="therapist"?`与${conversation.patient_name}沟通`:`与${conversation.therapist_name}沟通`):"在线沟通";
+  $("#message-thread").innerHTML=careMessages.length?careMessages.map(message=>{const mine=message.sender_role===currentUser.role;const sender=message.sender_role==="therapist"?"康复师":"患者";return `<article class="message-bubble ${mine?"mine":""}"><span>${sender} · ${escapeHtml(messageTime(message.created_at))}</span><p>${escapeHtml(message.body)}</p></article>`}).join(""):'<p class="empty-thread">还没有消息，可以从这里开始沟通。</p>';
   $("#message-thread").scrollTop=$("#message-thread").scrollHeight;
   renderMessageContacts();
 }
 
-function openMessages(patientName){
-  activePatientName=currentUser.role==="patient"?currentUser.name:(patientName||activePatientName||"林雨晴");
-  messages.forEach(message=>{if(message.patient!==activePatientName)return;if(currentUser.role==="patient"&&message.from==="therapist")message.readByPatient=true;if(currentUser.role==="therapist"&&message.from==="patient")message.readByTherapist=true});
-  saveMessages();renderMessages();updateMessageBadge();$("#message-dialog").showModal();setTimeout(()=>$("#message-input").focus(),50);
+async function refreshCareConversations(){
+  if(!currentUser||!["patient","therapist"].includes(currentUser.role))return;
+  const uid=currentUser.id;
+  const data=await api("/care/messages/conversations");
+  if(currentUser?.id!==uid)return;
+  careConversations=data.conversations||[];
+  if(careConversations.length&&!careConversations.some(item=>item.patient_id===activeCarePatientId))activeCarePatientId=careConversations[0].patient_id;
+  if(!careConversations.length)activeCarePatientId=null;
+  updateMessageBadge();
+  if($("#message-dialog").open)renderMessageContacts();
+}
+
+async function markCareThreadRead(patientId){
+  if(patientId==null)return;
+  await api(`/care/messages/${patientId}/read`,{method:"POST"});
+  const conversation=careConversations.find(item=>item.patient_id===patientId);
+  if(conversation)conversation.unread=0;
+  updateMessageBadge();if($("#message-dialog").open)renderMessageContacts();
+}
+
+async function loadCareThread(markRead=true){
+  if(!currentUser||activeCarePatientId==null)return;
+  const uid=currentUser.id,patientId=activeCarePatientId;
+  const data=await api(`/care/messages/${patientId}`);
+  if(currentUser?.id!==uid||patientId!==activeCarePatientId)return;
+  careMessages=data.messages||[];
+  renderMessages();
+  if(markRead)await markCareThreadRead(patientId);
+}
+
+async function openMessages(patientId){
+  if(!currentUser||!["patient","therapist"].includes(currentUser.role))return;
+  try{await refreshCareConversations()}catch(error){showToast(error.message)}
+  if(currentUser.role==="patient")activeCarePatientId=careConversations.length?currentUser.patient_id:null;
+  else{
+    const wanted=Number(patientId);
+    const unread=careConversations.find(item=>item.unread>0);
+    if(Number.isFinite(wanted)&&careConversations.some(item=>item.patient_id===wanted))activeCarePatientId=wanted;
+    else if(unread)activeCarePatientId=unread.patient_id;
+    else if(!careConversations.some(item=>item.patient_id===activeCarePatientId))activeCarePatientId=careConversations[0]?.patient_id??null;
+  }
+  $("#message-dialog").showModal();
+  if(activeCarePatientId==null){$("#message-title").textContent="在线沟通";$("#message-thread").innerHTML='<p class="empty-thread">还没有已关联的患者，建立关联后就可以沟通。</p>';$("#message-contacts").innerHTML="";return}
+  try{await loadCareThread()}catch(error){if($("#message-dialog").open)$("#message-thread").innerHTML=`<p class="empty-thread">${escapeHtml(error.message)}</p>`}
+  setTimeout(()=>$("#message-input").focus(),50);
 }
 
 function enterApp(user){
-  currentUser=user;patientTrainingSource="empty";selfTrainingSelection=null;selfSelectionSignature=null;resetPatientExercises();therapistPatients=[];reportPatientFilter=null;visualPlan=null;visualPlanUser=null;exercises.forEach(ex=>{delete ex.targets;ex.planSelected=false});patientSide="left";
+  currentUser=user;patientTrainingSource="empty";selfTrainingSelection=null;selfSelectionSignature=null;selfSelectionLoaded=false;resetPatientExercises();therapistPatients=[];reportPatientFilter=null;visualPlan=null;visualPlanUser=null;exercises.forEach(ex=>{delete ex.targets;ex.planSelected=false});patientSide="left";
+  careConversations=[];careMessages=[];activeCarePatientId=null;careRequestCount=0;updateMessageBadge();updateCareRequestBadge();
   restoreTrainingVideos().then(()=>loadServerReports());
   for(const prefix of ["patient","therapist"]){$("#"+prefix+"-report-list").innerHTML="";$("#"+prefix+"-report-status").textContent="正在加载账号报告…"}
   $("#report-unread-count").textContent="";
   lastTrainingReport=null;$("#view-last-report").hidden=true;
   clearInterval(reportPoll);
-  reportPoll=setInterval(()=>{if(!document.hidden&&currentUser?.id===user.id){loadServerReports();if(user.role==="patient"&&!trainingRunning&&!$("#exercise-guide-dialog").open&&!$("#training-screen").classList.contains("active"))syncVisualPlan().catch(()=>{})}},15000);
+  reportPoll=setInterval(()=>{
+    if(document.hidden||currentUser?.id!==user.id)return;
+    loadServerReports();
+    if(user.role==="patient"&&!trainingRunning&&!$("#exercise-guide-dialog").open&&!$("#training-screen").classList.contains("active"))syncVisualPlan().catch(()=>{});
+    refreshCareConversations().catch(()=>{});
+    loadCareConnections({silent:true}).catch(()=>{});
+    if($("#message-dialog").open)loadCareThread().catch(()=>{});
+  },15000);
   renderExercises();$(".plan-stamp strong").textContent="正在读取方案";$(".plan-stamp small").textContent="";
   loadFeedbackReports(user.id);
   $("#login-screen").classList.add("hidden"); $("#register-screen").classList.add("hidden"); $("#app-shell").classList.remove("hidden");
@@ -447,7 +545,9 @@ function enterApp(user){
   $("#therapist-greeting").textContent=`${user.name[0]}老师，今天有 5 个动作需要复核`;
   $("#section-label").textContent=therapist?"康复师端":"患者端";
   gotoPage(therapist?"therapist-overview":"patient-home");
-  updateMessageBadge();
+  updateMessageBadge();updateCareRequestBadge();
+  refreshCareConversations().catch(()=>{});
+  loadCareConnections({silent:true}).catch(()=>{});
 }
 
 function gotoPage(page){
@@ -850,23 +950,25 @@ async function toggleLiveTraining(){if(trainingRunning)await stopLiveTraining();
 
 function showToast(message){const toast=$("#toast");toast.textContent=message;toast.classList.add("show");setTimeout(()=>toast.classList.remove("show"),2600)}
 
-async function loadCareConnections(){
+async function loadCareConnections({silent=false}={}){
   if(!currentUser)return;
   const uid=currentUser.id,therapist=currentUser.role==="therapist";
   $("#care-title").textContent=therapist?"我的患者":"我的康复师";
   $("#care-search-title").textContent=therapist?"查找患者":"查找康复师";
   $("#care-my-account").textContent=`${currentUser.name} · ${currentUser.username}`;
-  $("#care-status").textContent="正在读取关联和申请…";
-  $("#care-linked").innerHTML="";$("#care-requests").innerHTML="";
+  if(!silent){$("#care-status").textContent="正在读取关联和申请…";$("#care-linked").innerHTML="";$("#care-requests").innerHTML="";}
   try{
     const data=await api("/care/connections");if(currentUser?.id!==uid)return;
-    $("#care-linked").innerHTML=data.connections.length?data.connections.map(r=>`<div class="plain-row"><b>${escapeHtml(therapist?r.patient_name:r.therapist_name)}</b><span>已关联</span><button class="text-button" data-care-unlink="${r.patient_id}">解除关联</button></div>`).join(""):"<p>暂无关联。可以在上方查找对方并发起申请。</p>";
-    $("#care-requests").innerHTML=data.requests.length?data.requests.map(r=>{
-      const incoming=r.recipient_id===uid;
-      return `<div class="report-set"><b>${escapeHtml(incoming?r.sender_name:r.recipient_name)}</b><p>${incoming?"对方向你发起关联申请":"已发出，等待对方接受"} · ${escapeHtml(r.created_at)}</p>${incoming?`<button class="primary-button" data-care-action="accept" data-care-request="${r.id}">接受关联</button> <button class="secondary-button" data-care-action="reject" data-care-request="${r.id}">拒绝</button>`:`<button class="secondary-button" data-care-action="cancel" data-care-request="${r.id}">撤回申请</button>`}</div>`;
-    }).join(""):"<p>没有待处理的申请。</p>";
-    $("#care-status").textContent="已更新。患者暂时只能关联一位主责康复师。";
-  }catch(error){if(currentUser?.id===uid)$("#care-status").textContent=`加载失败：${error.message}`}
+    careRequestCount=data.requests.filter(r=>r.recipient_id===uid).length;updateCareRequestBadge();
+    if(!silent||$("#care-connections").classList.contains("active-page")){
+      $("#care-linked").innerHTML=data.connections.length?data.connections.map(r=>`<div class="plain-row"><b>${escapeHtml(therapist?r.patient_name:r.therapist_name)}</b><span>已关联</span><button class="text-button" data-care-unlink="${r.patient_id}">解除关联</button></div>`).join(""):"<p>暂无关联。可以在上方查找对方并发起申请。</p>";
+      $("#care-requests").innerHTML=data.requests.length?data.requests.map(r=>{
+        const incoming=r.recipient_id===uid;
+        return `<div class="report-set"><b>${escapeHtml(incoming?r.sender_name:r.recipient_name)}</b><p>${incoming?"对方向你发起关联申请":"已发出，等待对方接受"} · ${escapeHtml(r.created_at)}</p>${incoming?`<button class="primary-button" data-care-action="accept" data-care-request="${r.id}">接受关联</button> <button class="secondary-button" data-care-action="reject" data-care-request="${r.id}">拒绝</button>`:`<button class="secondary-button" data-care-action="cancel" data-care-request="${r.id}">撤回申请</button>`}</div>`;
+      }).join(""):"<p>没有待处理的申请。</p>";
+    }
+    if(!silent)$("#care-status").textContent="已更新。患者暂时只能关联一位主责康复师。";
+  }catch(error){if(!silent&&currentUser?.id===uid)$("#care-status").textContent=`加载失败：${error.message}`}
 }
 
 $("#care-refresh").addEventListener("click",loadCareConnections);
@@ -913,6 +1015,7 @@ document.addEventListener("click",async event=>{
   if(event.target.closest("[data-close-training]"))await closeTraining();
   if(event.target.closest("#start-training"))await toggleLiveTraining();
   if(event.target.closest("#open-messages"))openMessages();
+  if(event.target.closest("#open-care-requests"))gotoPage("care-connections");
   if(event.target.closest("[data-close-messages]"))$("#message-dialog").close();
   const chat=event.target.closest("[data-chat-patient]");if(chat)openMessages(chat.dataset.chatPatient);
   const contact=event.target.closest("[data-message-contact]");if(contact)openMessages(contact.dataset.messageContact);
@@ -920,7 +1023,7 @@ document.addEventListener("click",async event=>{
   const picker=event.target.closest(".picker-item"); if(picker){picker.classList.toggle("selected");picker.querySelector("button").textContent=picker.classList.contains("selected")?"✓":"+";renderSelectedSummary();$("#save-state").textContent="有未保存更改"}
   if(event.target.closest("#save-draft"))await persistVisualPlan("draft");
   if(event.target.closest("#publish-plan"))await persistVisualPlan("published");
-  if(event.target.closest("#logout")){closeTrainingPlayback();await closeTraining();clearInterval(reportPoll);try{await api("/auth/logout",{method:"POST"})}catch(error){}apiToken="";sessionStorage.removeItem("kangshifu_api_token");await closeTraining();if($("#message-dialog").open)$("#message-dialog").close();$("#training-report-dialog").close();lastTrainingReport=null;$("#view-last-report").hidden=true;currentUser=null;$("#app-shell").classList.add("hidden");showAuthScreen("login");$("#login-form").reset();setRole("login","patient");$("#login-error").textContent=""}
+  if(event.target.closest("#logout")){closeTrainingPlayback();await closeTraining();clearInterval(reportPoll);try{await api("/auth/logout",{method:"POST"})}catch(error){}apiToken="";sessionStorage.removeItem("kangshifu_api_token");await closeTraining();if($("#message-dialog").open)$("#message-dialog").close();$("#training-report-dialog").close();lastTrainingReport=null;$("#view-last-report").hidden=true;currentUser=null;careConversations=[];careMessages=[];activeCarePatientId=null;careRequestCount=0;selfTrainingSelection=null;selfSelectionSignature=null;selfSelectionLoaded=false;updateMessageBadge();$("#app-shell").classList.add("hidden");showAuthScreen("login");$("#login-form").reset();setRole("login","patient");$("#login-error").textContent=""}
   if(event.target.closest("#mobile-menu"))$(".sidebar").classList.toggle("mobile-open");
   if(event.target.closest(".sidebar-backdrop"))$(".sidebar").classList.remove("mobile-open");
 });
@@ -961,10 +1064,21 @@ $("#register-form").addEventListener("submit",async event=>{
   finally{button.disabled=false}
 });
 
-$("#message-form").addEventListener("submit",event=>{
-  event.preventDefault();const input=$("#message-input");const text=input.value.trim();if(!text)return;
-  messages.push({id:`message-${Date.now()}`,patient:activePatientName,from:currentUser.role,text,time:new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit",hour12:false}),readByPatient:currentUser.role==="patient",readByTherapist:currentUser.role==="therapist"});
-  input.value="";saveMessages();renderMessages();updateMessageBadge();showToast("消息已发送，对方将收到提醒");
+$("#message-form").addEventListener("submit",async event=>{
+  event.preventDefault();const input=$("#message-input");const text=input.value.trim();
+  if(!text||activeCarePatientId==null||careMessageBusy)return;
+  if(text.length>1000){showToast("消息不能超过 1000 字");return}
+  const uid=currentUser?.id,patientId=activeCarePatientId;
+  careMessageBusy=true;const button=event.currentTarget.querySelector('[type="submit"]');button.disabled=true;
+  try{
+    await api(`/care/messages/${patientId}`,{method:"POST",body:{body:text}});
+    if(currentUser?.id!==uid)return;
+    input.value="";
+    await loadCareThread(false);
+    await refreshCareConversations();
+    showToast("消息已发送，对方将收到提醒");
+  }catch(error){if(currentUser?.id===uid)showToast(error.message)}
+  finally{careMessageBusy=false;button.disabled=false}
 });
 
 $("#condition-select").addEventListener("change",event=>{$("#summary-condition").textContent=event.target.value;$("#save-state").textContent="有未保存更改";showToast(`已切换为${event.target.value}方案，可重新选择推荐动作`)});
@@ -1239,18 +1353,40 @@ $("#password-reset-form").addEventListener("submit",async event=>{
 });
 
 function resetPatientExercises(){
- let doses={};try{doses=JSON.parse(localStorage.getItem(`kangji_doses:${currentUser.id}`)||'{}')}catch(e){}
+ const doses=selfTrainingSelection?.doses||{};
  exercises.forEach(ex=>{ex.done=false;ex.planSelected=false;delete ex.targets;ex.recommendedGroups=['supine','squat','stand'].includes(ex.id)?1:2;ex.recommendedReps=['supine','squat','stand'].includes(ex.id)?3:10;
- ex.groups=Math.max(1,Math.min(20,Number(doses[ex.id]?.groups)||ex.recommendedGroups));ex.reps=Math.max(1,Math.min(100,Number(doses[ex.id]?.reps)||ex.recommendedReps));ex.dose=`${ex.groups} 组 × ${ex.reps} 次`;});
+ ex.groups=clampDose(doses[ex.id]?.groups||ex.recommendedGroups,20);ex.reps=clampDose(doses[ex.id]?.reps||ex.recommendedReps,100);ex.dose=`${ex.groups} 组 × ${ex.reps} 次`;});
+}
+async function migrateLegacyDoses(uid,selection){
+ let legacy=null;try{legacy=JSON.parse(localStorage.getItem(`kangji_doses:${uid}`)||'null')}catch(error){legacy=null}
+ if(!legacy)return selection;
+ if(selection?.doses){try{localStorage.removeItem(`kangji_doses:${uid}`)}catch(error){}return selection}
+ const doses=normalizeDoses(legacy);
+ if(!Object.keys(doses).length){try{localStorage.removeItem(`kangji_doses:${uid}`)}catch(error){}return selection}
+ try{
+  const data=await api('/me/training-selection',{method:'PUT',body:{condition:selection?.condition??null,exercise_ids:selection?.exercise_ids??[],doses}});
+  try{localStorage.removeItem(`kangji_doses:${uid}`)}catch(error){}
+  return data.selection||selection;
+ }catch(error){return selection}
+}
+async function ensureSelfSelection(uid){
+ if(selfSelectionLoaded)return selfTrainingSelection;
+ try{
+  const data=await api('/me/training-selection');if(currentUser?.id!==uid)return null;
+  selfTrainingSelection=await migrateLegacyDoses(uid,data.selection);selfSelectionLoaded=true;
+ }catch(error){return null}
+ return selfTrainingSelection;
 }
 async function syncSelfSelection(uid){
- const {selection}=await api('/me/training-selection');if(currentUser?.id!==uid)return;
+ const data=await api('/me/training-selection');if(currentUser?.id!==uid)return;
+ const selection=await migrateLegacyDoses(uid,data.selection);if(currentUser?.id!==uid)return;
+ selfSelectionLoaded=true;
  const signature=JSON.stringify([uid,selection?.condition,selection?.exercise_ids]);
  if(!visualPlan&&signature===selfSelectionSignature)return;
  visualPlan=null;visualPlanUser=null;selfSelectionSignature=signature;selfTrainingSelection=selection;resetPatientExercises();
  const demo=['p.zhang','p.wu','p.zhaomin','p.linyuqing','p.zhouqiming'].includes(currentUser.username);
- const ids=selection?selection.exercise_ids:demo?exercises.map(ex=>ex.id):[];
- patientTrainingSource=selection?.condition?'self':!selection&&demo?'demo':'empty';
+ const ids=selection?.exercise_ids?.length?selection.exercise_ids:demo?exercises.map(ex=>ex.id):[];
+ patientTrainingSource=selection?.condition?'self':demo?'demo':'empty';
  exercises.forEach(ex=>ex.planSelected=ids.includes(ex.id));renderExercises();
  $(".plan-stamp strong").textContent=patientTrainingSource==='self'?'膝骨关节炎 · 自主选择':patientTrainingSource==='demo'?'膝骨关节炎 · 演示项目':'尚未添加病症与动作';
  $(".plan-stamp small").textContent=patientTrainingSource==='demo'?'虚构演示内容，不代表康复师已发布方案':'待康复师确认，不代表诊断或处方';

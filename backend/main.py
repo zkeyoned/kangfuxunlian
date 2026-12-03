@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db  # noqa: E402
 from scoring import DEFAULT_WEIGHTS, score_item  # noqa: E402
 from care_links import install_routes as install_care_routes  # noqa: E402
+from care_messages import install_routes as install_message_routes  # noqa: E402
 from training_reports import install_routes as install_report_routes  # noqa: E402
 from report_videos import install_routes as install_video_routes
 from visual_prescriptions import install_routes as install_prescription_routes
@@ -128,6 +129,7 @@ def patient_in_scope(con, user: dict, patient_id: int) -> dict:
 
 
 install_care_routes(app, get_con, current_user)
+install_message_routes(app, get_con, current_user)
 install_report_routes(app, get_con, current_user, patient_in_scope)
 install_video_routes(app, get_con, current_user, patient_in_scope)
 install_prescription_routes(app, get_con, current_user, patient_in_scope)
