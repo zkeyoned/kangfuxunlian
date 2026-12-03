@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>康师复 · 开发者后台</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%231F5C49'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='white' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-weight='600'%3E%E5%A4%8D%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="admin-body">
+  <section id="admin-login" class="admin-login-card">
+    <a class="brand" href="/" aria-label="返回康师复">
+      <span class="brand-mark" aria-hidden="true">复</span>
+      <span><b>康师复</b><small>开发者后台</small></span>
+    </a>
+    <h1>开发者登录</h1>
+    <p>仅限管理员（role=admin）账号。其他角色会被拒绝。</p>
+    <form id="admin-login-form" novalidate>
+      <label>账号<input id="admin-account" autocomplete="username" required placeholder="管理员账号"></label>
+      <label>密码<input id="admin-password" type="password" autocomplete="current-password" required placeholder="密码"></label>
+      <p id="admin-login-error" class="admin-error" role="alert" aria-live="polite"></p>
+      <button class="primary-button" type="submit">登录</button>
+    </form>
+  </section>
+
+  <div id="admin-shell" class="admin-shell hidden">
+    <header class="admin-topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">复</span>
+        <span><b>开发者后台</b><small id="admin-who">正在读取登录信息…</small></span>
+      </div>
+      <button id="admin-logout" class="secondary-button" type="button">退出登录</button>
+    </header>
+
+    <nav class="admin-tabs" id="admin-tabs" aria-label="后台分区">
+      <button class="admin-tab active" type="button" data-tab="overview">概览</button>
+      <button class="admin-tab" type="button" data-tab="patients">患者</button>
+      <button class="admin-tab" type="button" data-tab="therapists">康复师</button>
+      <button class="admin-tab" type="button" data-tab="sms">短信监测</button>
+      <button class="admin-tab" type="button" data-tab="security">登录安全</button>
+      <button class="admin-tab" type="button" data-tab="service">服务状态</button>
+      <button class="admin-tab" type="button" data-tab="audit">审计日志</button>
+    </nav>
+
+    <section id="panel-overview" class="admin-panel active">
+      <h2>概览</h2>
+      <p class="admin-hint">只给数量，不展示消息正文、训练录像、密码哈希或验证码。</p>
+      <div id="overview-cards" class="admin-cards"></div>
+      <h3 style="margin:18px 0 10px;font-size:16px">今天 / 最近 7 天</h3>
+      <div id="overview-activity"></div>
+      <p id="overview-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-patients" class="admin-panel">
+      <h2>患者列表</h2>
+      <p class="admin-hint">手机号默认打码；查看全号会写一条审计。停用后该账号令牌立即失效。</p>
+      <form class="admin-toolbar" data-user-search="patient"><input name="q" placeholder="按姓名或账号搜索"><button class="secondary-button" type="submit">搜索</button></form>
+      <div class="admin-table-wrap"><table class="admin-table" id="patient-table"></table></div>
+      <div class="admin-pager" id="patient-pager"></div>
+      <p id="patient-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-therapists" class="admin-panel">
+      <h2>康复师列表</h2>
+      <p class="admin-hint">手机号默认打码；查看全号会写一条审计。停用后该账号令牌立即失效。</p>
+      <form class="admin-toolbar" data-user-search="therapist"><input name="q" placeholder="按姓名或账号搜索"><button class="secondary-button" type="submit">搜索</button></form>
+      <div class="admin-table-wrap"><table class="admin-table" id="therapist-table"></table></div>
+      <div class="admin-pager" id="therapist-pager"></div>
+      <p id="therapist-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-sms" class="admin-panel">
+      <h2>短信监测</h2>
+      <p class="admin-hint">按 0.06 元/条估算。发送失败也会记进 verify_codes，手机号默认打码。</p>
+      <div id="sms-cards" class="admin-cards"></div>
+      <h3 style="margin:18px 0 10px;font-size:16px">最近 20 条发送记录</h3>
+      <div class="admin-table-wrap"><table class="admin-table" id="sms-table"></table></div>
+      <p id="sms-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-security" class="admin-panel">
+      <h2>登录安全</h2>
+      <p class="admin-hint">来自服务端内存里当前的登录限流状态，重启服务后清零。</p>
+      <div id="security-cards" class="admin-cards"></div>
+      <div id="security-lists" style="margin-top:16px"></div>
+      <p id="security-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-service" class="admin-panel">
+      <h2>服务状态</h2>
+      <p class="admin-hint">后端 healthz、识别服务、数据库文件大小与服务启动时间。</p>
+      <div id="service-grid" class="admin-kv"></div>
+      <p id="service-status" class="admin-error" role="status"></p>
+    </section>
+
+    <section id="panel-audit" class="admin-panel">
+      <h2>审计日志</h2>
+      <p class="admin-hint">最近 100 条，可按操作类型筛选。</p>
+      <form class="admin-toolbar" id="audit-filter"><select id="audit-action" class="select-control"><option value="">全部操作</option></select><button class="secondary-button" type="submit">筛选</button></form>
+      <div class="admin-table-wrap"><table class="admin-table" id="audit-table"></table></div>
+      <p id="audit-status" class="admin-error" role="status"></p>
+    </section>
+
+    <p class="admin-foot">训练辅助，非医疗诊断。后台不展示消息正文、录像、密码哈希和验证码。</p>
+  </div>
+
+  <div id="admin-toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="admin.js"></script>
+</body>
+</html>

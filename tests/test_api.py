@@ -66,6 +66,10 @@ print("趋势点数", len(tr), "最新", tr[-1])
 # ---- 康复师端 ----
 tok = login_demo("dr.lin", "lin123")["token"]
 T = {"Authorization": f"Bearer {tok}"}
+# 演示库现在只种子张先生；这里临时建一个患者，验证康复师能看到多位患者。
+ok(c.post("/api/v1/patients", json={
+    "username": f"p.temp{int(time.time())}@example.test", "password": "test-only-123",
+    "display_name": "临时测试患者", "surgery_type": "测试", "phase": "待康复师评估"}, headers=T), 201)
 pts = ok(c.get("/api/v1/patients", headers=T))
 assert len(pts) >= 2
 zhang = next(p for p in pts if p["username"] == "p.zhang")

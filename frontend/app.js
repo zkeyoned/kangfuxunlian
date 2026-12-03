@@ -170,10 +170,110 @@ async function syncPatientData(){
 
 async function syncTherapistData(){
   const [patients,stats]=await Promise.all([api("/patients"),api("/stats")]);
-  $("#patient-rows").innerHTML=patients.map(p=>`<div class="patient-row"><div class="patient-cell-name"><i>${escapeHtml(p.display_name[0])}</i><b>${escapeHtml(p.display_name)}</b></div><span>${escapeHtml(p.surgery_type||p.phase||"康复训练")}</span><b>${p.days_trained_7d||0} 天</b><p>${p.last_session_at?`最近训练 ${escapeHtml(p.last_session_at.slice(0,10))}`:"暂无训练记录"}</p><span class="status ${p.open_alerts?"warn":"neutral"}">${p.open_alerts?`${p.open_alerts} 条提醒`:"正常"}</span><button class="text-button" data-patient-reports="${p.id}" data-patient-name="${escapeHtml(p.display_name)}" aria-label="查看${escapeHtml(p.display_name)}的训练报告">→</button></div>`).join("");
+  $("#patient-rows").innerHTML=patients.map(p=>`<div class="patient-row" data-open-patient-home="${p.id}" role="button" tabindex="0"><div class="patient-cell-name"><i>${escapeHtml(p.display_name[0])}</i><b>${escapeHtml(p.display_name)}</b></div><span>${escapeHtml(p.surgery_type||p.phase||"康复训练")}</span><b>${p.days_trained_7d||0} 天</b><p>${p.last_session_at?`最近训练 ${escapeHtml(p.last_session_at.slice(0,10))}`:"暂无训练记录"}</p><span class="status ${p.open_alerts?"warn":"neutral"}">${p.open_alerts?`${p.open_alerts} 条提醒`:"正常"}</span><button class="text-button" data-open-patient-home="${p.id}" aria-label="打开${escapeHtml(p.display_name)}的患者主页">→</button></div>`).join("");
   therapistPatients=patients;
   populatePlanPatients(patients);
   $("#therapist-greeting").textContent=`${currentUser.name[0]}老师，当前有 ${stats.open_alerts||0} 条提醒需要处理`;
+}
+
+let patientHomeId=null,patientHomeOrigin="therapist-overview";
+const exerciseLabels={KNEE_FLEX:"屈膝训练",SLR:"直腿抬高",SQUAT:"深蹲",STS:"坐站训练",SEATED_KNEE_EXTENSION:"坐姿伸膝"};
+const exerciseIdCodes={seated:"KNEE_FLEX",supine:"SLR",squat:"SQUAT",stand:"STS"};
+function exerciseIdLabel(id){return exerciseLabels[exerciseIdCodes[id]]||id}
+function currentPageId(){const page=document.querySelector(".page.active-page");return page?page.id:"therapist-overview"}
+
+function trendChart(points){
+  const valid=(points||[]).filter(p=>p.value!=null&&Number.isFinite(Number(p.value)));
+  if(!valid.length)return '<p class="empty-thread">还没有可用于绘制趋势的训练数据。</p>';
+  const days=[...new Set(valid.map(p=>p.day))].sort();
+  const values=valid.map(p=>Number(p.value));
+  let min=Math.min(...values),max=Math.max(...values);
+  if(max-min<5){min-=2;max+=2}
+  const width=700,height=240,pad={l:48,r:16,t:16,b:32},plotW=width-pad.l-pad.r,plotH=height-pad.t-pad.b;
+  const x=day=>pad.l+(days.length===1?plotW/2:(days.indexOf(day)/(days.length-1))*plotW);
+  const y=value=>pad.t+(max-value)/(max-min)*plotH;
+  const series={};
+  valid.forEach(p=>{(series[p.exercise_code]=series[p.exercise_code]||[]).push(p)});
+  const colors=["#1f5c49","#c98a2e","#4a7fb5","#a2542e"];
+  const legend=Object.keys(series).map((code,i)=>`<span><i style="background:${colors[i%colors.length]}"></i>${escapeHtml(exerciseLabels[code]||code)}</span>`).join("");
+  const grid=[0,.5,1].map(step=>{const value=max-(max-min)*step;return `<line x1="${pad.l}" y1="${y(value)}" x2="${width-pad.r}" y2="${y(value)}"/><text x="${pad.l-8}" y="${y(value)+4}" text-anchor="end">${Math.round(value)}°</text>`}).join("");
+  const ticks=days.map((day,index)=>{const show=days.length<=6||index%Math.ceil(days.length/6)===0||index===days.length-1;return show?`<text x="${x(day)}" y="${height-10}" text-anchor="middle">${escapeHtml(day.slice(5))}</text>`:""}).join("");
+  const lines=Object.entries(series).map(([code,points],i)=>{
+    const color=colors[i%colors.length];
+    const ordered=[...points].sort((a,b)=>days.indexOf(a.day)-days.indexOf(b.day));
+    const line=ordered.length>1?`<polyline points="${ordered.map(p=>`${x(p.day)},${y(Number(p.value))}`).join(" ")}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`:"";
+    const dots=ordered.map(p=>`<circle cx="${x(p.day)}" cy="${y(Number(p.value))}" r="3.5" fill="${color}"><title>${escapeHtml(p.day)} ${escapeHtml(exerciseLabels[code]||code)} ${Number(p.value)}°</title></circle>`).join("");
+    return line+dots;
+  }).join("");
+  return `<div class="trend-legend">${legend}</div><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="患者角度趋势图">${grid}${ticks}${lines}</svg>`;
+}
+
+function patientPlanHtml(profile,prescription){
+  if(prescription){
+    const side=prescription.side==="left"?"左腿":"右腿";
+    const items=(prescription.items||[]).map(item=>`<div class="plain-row"><b>${escapeHtml(exerciseIdLabel(item.exercise_id))}</b><span>${item.sets} 组 × ${item.reps} 次</span><span>目标 ${item.target_deg}°</span><span>保持 ${item.hold_s} 秒</span></div>`).join("");
+    return `<p>康复师发布：<b>${escapeHtml(prescription.title)}</b> · ${side} · ${escapeHtml(prescription.phase||"阶段待确认")} · 每周 ${prescription.days_per_week} 天</p>${items}`;
+  }
+  if(profile.active_plan){
+    const plan=profile.active_plan;
+    const items=(plan.items||[]).map(item=>`<div class="plain-row"><b>${escapeHtml(item.exercise_name||item.exercise_code)}</b><span>${item.sets} 组 × ${item.reps} 次</span><span>${item.target_angle!=null?`目标 ${item.target_angle}°`:"目标待定"}</span><span>${item.notes?escapeHtml(item.notes):""}</span></div>`).join("");
+    return `<p>康复师计划：<b>${escapeHtml(plan.title)}</b> · 每周 ${plan.days_per_week} 天</p>${items}`;
+  }
+  if(profile.self_selection&&profile.self_selection.exercise_ids?.length){
+    const list=profile.self_selection.exercise_ids.map(id=>exerciseIdLabel(id));
+    return `<p>患者自选动作，尚未经康复师发布方案确认。</p><div class="plain-row"><b>${list.map(escapeHtml).join("、")}</b><span>自主选择</span><span>待康复师评估</span><span></span></div>`;
+  }
+  return '<p>暂无方案。可先在「康复方案」里为患者发布训练方案。</p>';
+}
+
+async function openPatientHome(pid){
+  if(currentUser?.role!=="therapist")return;
+  const uid=currentUser.id;
+  patientHomeOrigin=currentPageId()==="therapist-patient-home"?"therapist-overview":currentPageId();
+  patientHomeId=pid;
+  $("#patient-home-name").textContent="患者主页";
+  $("#patient-home-meta").textContent="正在读取患者资料…";
+  $("#patient-home-condition").textContent="待康复师评估";
+  $("#patient-home-linked").textContent="—";
+  $("#patient-home-last").textContent="暂无";
+  $("#patient-home-alert-count").textContent="0";
+  $("#patient-home-plan").innerHTML="<p>正在读取…</p>";
+  $("#patient-home-trend").innerHTML="<p>正在读取…</p>";
+  $("#patient-home-sessions").innerHTML="<p>正在读取…</p>";
+  $("#patient-home-reports").innerHTML="<p>正在读取…</p>";
+  $("#patient-home-alerts").innerHTML="<p>正在读取…</p>";
+  gotoPage("therapist-patient-home");
+  try{
+    const [profile,trend,reports,prescription]=await Promise.all([
+      api(`/patients/${pid}`),
+      api(`/patients/${pid}/trend?metric=peak_angle_max`),
+      api(`/training-reports?patient_id=${pid}`).catch(()=>({reports:[]})),
+      api(`/patients/${pid}/visual-prescription`).catch(()=>null)
+    ]);
+    if(currentUser?.id!==uid||patientHomeId!==pid)return;
+    $("#patient-home-name").textContent=profile.display_name||"患者主页";
+    $("#patient-home-meta").textContent=[profile.affected_side==="L"?"左侧":profile.affected_side==="R"?"右侧":"",profile.phase].filter(Boolean).join(" · ")||"康复训练中";
+    $("#patient-home-condition").textContent=profile.surgery_type||profile.phase||"待康复师评估";
+    $("#patient-home-linked").textContent=(profile.linked_at||profile.created_at||"").slice(0,10)||"—";
+    $("#patient-home-last").textContent=profile.sessions?.[0]?profile.sessions[0].started_at.slice(0,10):"暂无";
+    const openAlerts=(profile.alerts||[]).filter(a=>!a.acknowledged_at);
+    $("#patient-home-alert-count").textContent=openAlerts.length;
+    $("#patient-home-plan").innerHTML=patientPlanHtml(profile,prescription?.published);
+    $("#patient-home-trend").innerHTML=trendChart(trend);
+    $("#patient-home-sessions").innerHTML=(profile.sessions||[]).length?profile.sessions.slice(0,8).map(s=>`<div class="plain-row"><b>${escapeHtml((s.started_at||"").slice(0,16))}</b><span>${s.sets} 组</span><span>有效 ${s.reps_valid}/${s.reps_done} 次</span><span>${s.quality_avg!=null?`质量 ${s.quality_avg} 分`:"质量待评估"}</span></div>`).join(""):"<p>暂无训练记录。</p>";
+    $("#patient-home-reports").innerHTML=(reports.reports||[]).length?reports.reports.map(row=>`<section class="report-set"><h3>${escapeHtml(row.brief_report.exercise)}</h3><p>${escapeHtml(row.created_at)} · 识别 ${row.brief_report.completed_reps}/${row.brief_report.target_reps} 次</p><button class="secondary-button" data-open-report="${row.id}">查看报告</button></section>`).join(""):"<p>暂无训练报告。</p>";
+    $("#patient-home-alerts").innerHTML=openAlerts.length?openAlerts.map(a=>`<div class="plain-row"><b><span class="status ${a.severity==="high"?"danger":a.severity==="warn"?"warn":"neutral"}">${a.severity==="high"?"优先":a.severity==="warn"?"关注":"提示"}</span></b><span>${escapeHtml(a.message)}</span><span>${escapeHtml((a.created_at||"").slice(0,10))}</span><span></span></div>`).join(""):"<p>没有未处理的提醒。</p>";
+  }catch(error){
+    if(currentUser?.id!==uid)return;
+    patientHomeId=null;
+    showToast(error.status===403?"没有权限查看":"患者资料读取失败："+error.message);
+    gotoPage(error.status===403?patientHomeOrigin:"therapist-overview");
+  }
+}
+
+function backFromPatientHome(){
+  patientHomeId=null;
+  gotoPage(patientHomeOrigin||"therapist-overview");
 }
 
 async function syncBackendData(){
@@ -181,10 +281,6 @@ async function syncBackendData(){
   if(currentUser.role==="patient")await syncPatientData();else await syncTherapistData();
 }
 const demoUsers = [
-  {key:"zhaomin",name:"赵敏",account:"p.zhaomin",password:"zhao123",role:"patient"},
-  {key:"linyuqing",name:"林雨晴",account:"p.linyuqing",password:"linyu123",role:"patient"},
-  {key:"zhouqiming",name:"周启明",account:"p.zhouqiming",password:"zhou123",role:"patient"},
-  {key:"wu",name:"吴女士",account:"p.wu",password:"wu123",role:"patient"},
   {key:"patient",name:"张先生",account:"p.zhang",password:"zhang123",role:"patient",avatar:"张",meta:"患者"},
   {key:"therapist",name:"林康复师",account:"dr.lin",password:"lin123",role:"therapist",avatar:"林",meta:"康复治疗师"}
 ];
@@ -557,7 +653,7 @@ function enterApp(user){
 function gotoPage(page){
   $$(".page").forEach(x=>x.classList.toggle("active-page",x.id===page));
   $$(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===page));
-  const active=$(`${currentUser?.role==="therapist"?"#therapist-nav":"#patient-nav"} .nav-item[data-page="${page}"]`); $("#page-label").textContent=active?active.textContent.trim().replace(/^\d+/,""):"康复方案";
+  const active=$(`${currentUser?.role==="therapist"?"#therapist-nav":"#patient-nav"} .nav-item[data-page="${page}"]`); $("#page-label").textContent=page==="therapist-patient-home"?"患者主页":active?active.textContent.trim().replace(/^\d+/,""):"康复方案";
   if(page==="care-connections"){ $("#care-search-results").innerHTML="";$("#care-search-account").value="";loadCareConnections() }
   if(["patient-feedback","patient-history","therapist-reports"].includes(page))loadServerReports();
   $(".sidebar").classList.remove("mobile-open"); window.scrollTo({top:0,behavior:"smooth"});
@@ -965,7 +1061,7 @@ async function loadCareConnections({silent=false}={}){
     const data=await api("/care/connections");if(currentUser?.id!==uid)return;
     careRequestCount=data.requests.filter(r=>r.recipient_id===uid).length;updateCareRequestBadge();
     if(!silent||$("#care-connections").classList.contains("active-page")){
-      $("#care-linked").innerHTML=data.connections.length?data.connections.map(r=>`<div class="plain-row"><b>${escapeHtml(therapist?r.patient_name:r.therapist_name)}</b><span>已关联</span><button class="text-button" data-care-unlink="${r.patient_id}">解除关联</button></div>`).join(""):"<p>暂无关联。可以在上方查找对方并发起申请。</p>";
+      $("#care-linked").innerHTML=data.connections.length?data.connections.map(r=>`<div class="plain-row"><b ${therapist?`data-open-patient-home="${r.patient_id}" class="link-button" role="button" tabindex="0"`:""}>${escapeHtml(therapist?r.patient_name:r.therapist_name)}</b><span>已关联</span><button class="text-button" data-care-unlink="${r.patient_id}">解除关联</button></div>`).join(""):"<p>暂无关联。可以在上方查找对方并发起申请。</p>";
       $("#care-requests").innerHTML=data.requests.length?data.requests.map(r=>{
         const incoming=r.recipient_id===uid;
         return `<div class="report-set"><b>${escapeHtml(incoming?r.sender_name:r.recipient_name)}</b><p>${incoming?"对方向你发起关联申请":"已发出，等待对方接受"} · ${escapeHtml(r.created_at)}</p>${incoming?`<button class="primary-button" data-care-action="accept" data-care-request="${r.id}">接受关联</button> <button class="secondary-button" data-care-action="reject" data-care-request="${r.id}">拒绝</button>`:`<button class="secondary-button" data-care-action="cancel" data-care-request="${r.id}">撤回申请</button>`}</div>`;
@@ -1014,6 +1110,9 @@ document.addEventListener("click",async event=>{
   if(event.target.closest("#forgot-back-login"))showAuthScreen("login");
   const toggle=event.target.closest("[data-toggle-password]");
   if(toggle){const input=document.getElementById(toggle.dataset.togglePassword);if(input){const show=input.type==="password";input.type=show?"text":"password";toggle.textContent=show?"隐藏":"显示";toggle.setAttribute("aria-pressed",String(show));toggle.setAttribute("aria-label",show?"隐藏密码":"显示密码")}}
+  const patientHome=event.target.closest("[data-open-patient-home]");if(patientHome){openPatientHome(Number(patientHome.dataset.openPatientHome));return}
+  if(event.target.closest("#patient-home-back")){backFromPatientHome();return}
+  if(event.target.closest("#patient-home-message")){if(patientHomeId!=null)openMessages(patientHomeId);return}
   const nav=event.target.closest("[data-page]"); if(nav)gotoPage(nav.dataset.page);
   const direct=event.target.closest("[data-goto]"); if(direct)gotoPage(direct.dataset.goto);
   const training=event.target.closest("[data-train]"); if(training)openGuide(training.dataset.train);
@@ -1332,7 +1431,7 @@ async function loadServerReports(){
     const selectedPatient=isPatient?null:reportPatientFilter;
     const data=await api("/training-reports"+(selectedPatient?`?patient_id=${selectedPatient.id}`:""));if(currentUser?.id!==uid||(!isPatient&&selectedPatient!==reportPatientFilter))return;
     $("#"+target+"-report-status").textContent=data.reports.length?`${selectedPatient?selectedPatient.name+" · ":""}共 ${data.reports.length} 份训练报告${data.reports.length>=50?"（显示最近 50 份）":""}`:"";
-    $("#"+target+"-report-list").innerHTML=data.reports.length?data.reports.map(row=>`<section class="report-set"><h3>${escapeHtml(row.patient_name)} · ${escapeHtml(row.brief_report.exercise)}</h3><p>${escapeHtml(row.created_at)} · ${escapeHtml(row.brief_report.side)} · 识别 ${row.brief_report.completed_reps}/${row.brief_report.target_reps} 次</p><p>${escapeHtml(isPatient?(row.delivery.status==="available"?(row.read_at?"康复师已查看":"已同步给关联康复师，尚未查看"):"已保存，尚未关联康复师"):(row.read_at?"已查看":"未查看"))}</p><button class="secondary-button" data-open-report="${row.id}">查看报告</button> ${videoReportButton(row)}</section>`).join(""):(isPatient?"<div class='report-empty'><p>还没有训练报告。练完一次，报告会自动出现在这里。</p><button class='primary-button' data-goto='patient-home'>去今日训练</button></div>":"<div class='report-empty'><p>关联的患者还没有训练报告。</p></div>");
+    $("#"+target+"-report-list").innerHTML=data.reports.length?data.reports.map(row=>`<section class="report-set"><h3>${isPatient?escapeHtml(row.patient_name):`<button type="button" class="link-button" data-open-patient-home="${row.patient_id}">${escapeHtml(row.patient_name)}</button>`} · ${escapeHtml(row.brief_report.exercise)}</h3><p>${escapeHtml(row.created_at)} · ${escapeHtml(row.brief_report.side)} · 识别 ${row.brief_report.completed_reps}/${row.brief_report.target_reps} 次</p><p>${escapeHtml(isPatient?(row.delivery.status==="available"?(row.read_at?"康复师已查看":"已同步给关联康复师，尚未查看"):"已保存，尚未关联康复师"):(row.read_at?"已查看":"未查看"))}</p><button class="secondary-button" data-open-report="${row.id}">查看报告</button> ${videoReportButton(row)}</section>`).join(""):(isPatient?"<div class='report-empty'><p>还没有训练报告。练完一次，报告会自动出现在这里。</p><button class='primary-button' data-goto='patient-home'>去今日训练</button></div>":"<div class='report-empty'><p>关联的患者还没有训练报告。</p></div>");
     if(!isPatient){if(!selectedPatient)$("#report-unread-count").textContent=data.reports.filter(r=>!r.read_at).length||"";return}
     const pending=pendingReports(uid);
     for(const [id,result] of Object.entries(pending)){
@@ -1514,7 +1613,7 @@ async function syncSelfSelection(uid){
  const signature=JSON.stringify([uid,selection?.condition,selection?.exercise_ids]);
  if(!visualPlan&&signature===selfSelectionSignature)return;
  visualPlan=null;visualPlanUser=null;selfSelectionSignature=signature;selfTrainingSelection=selection;resetPatientExercises();
- const demo=['p.zhang','p.wu','p.zhaomin','p.linyuqing','p.zhouqiming'].includes(currentUser.username);
+ const demo=['p.zhang'].includes(currentUser.username);
  const ids=selection?.exercise_ids?.length?selection.exercise_ids:demo?exercises.map(ex=>ex.id):[];
  patientTrainingSource=selection?.condition?'self':demo?'demo':'empty';
  exercises.forEach(ex=>ex.planSelected=ids.includes(ex.id));renderExercises();

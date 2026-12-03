@@ -97,7 +97,8 @@ def sms_only() -> bool:
     return sender_name() == "aliyun"
 
 
-def _send(account: str, code: str, purpose: str) -> None:
+def _send(account: str, code: str, purpose: str) -> bool:
+    """真正发送验证码，返回是否成功。失败只写日志，不把底层异常抛给用户。"""
     name = sender_name()
     sender = SENDERS.get(name)
     if not sender:
@@ -105,8 +106,10 @@ def _send(account: str, code: str, purpose: str) -> None:
         sender = SENDERS["console"]
     try:
         sender(account, code, purpose)
+        return True
     except Exception:
         _LOG.exception("验证码发送失败 account=%s purpose=%s", account, purpose)
+        return False
 
 
 # ---------- 小工具 ----------
@@ -172,16 +175,17 @@ def sends_last_hour(con, account: str) -> int:
     ).fetchone()[0]
 
 
-def issue_code(con, account: str, purpose: str) -> str:
+def issue_code(con, account: str, purpose: str) -> tuple[str, int]:
+    """生成并保存验证码，返回 (明文验证码, 记录 id)。"""
     code = f"{secrets.randbelow(1_000_000):06d}"
     expires = (datetime.now() + timedelta(seconds=CODE_TTL_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
     con.execute("UPDATE verify_codes SET used=1 WHERE account=? AND purpose=? AND used=0", (account, purpose))
-    con.execute(
+    row_id = con.execute(
         "INSERT INTO verify_codes(account,purpose,code_hash,expires_at) VALUES(?,?,?,?)",
         (account, purpose, _hash_code(code), expires),
-    )
+    ).lastrowid
     con.commit()
-    return code
+    return code, row_id
 
 
 # ---------- 校验 ----------
@@ -270,6 +274,28 @@ def reset_login_state() -> None:
     _login_locks.clear()
 
 
+def login_security_snapshot() -> dict:
+    """开发者后台用：当前仍生效的登录锁定，以及内存里各账号/IP 的近期失败次数。"""
+    now = _clock()
+    locked = []
+    for key, until in list(_login_locks.items()):
+        if until > now:
+            kind, _, target = key.partition(":")
+            locked.append({"type": kind, "target": target, "remaining_seconds": math.ceil(until - now)})
+        else:
+            _login_locks.pop(key, None)
+    failures = []
+    for key, stamps in list(_login_failures.items()):
+        recent = [t for t in stamps if now - t < LOGIN_WINDOW_SECONDS]
+        if recent:
+            kind, _, target = key.partition(":")
+            failures.append({"type": kind, "target": target, "count": len(recent)})
+        else:
+            _login_failures.pop(key, None)
+    failures.sort(key=lambda item: item["count"], reverse=True)
+    return {"locked": locked, "failures_window": failures, "window_seconds": LOGIN_WINDOW_SECONDS}
+
+
 # ---------- 接口 ----------
 class SendCodeIn(BaseModel):
     account: str
@@ -318,8 +344,10 @@ def install_routes(app, get_con, current_user):
             raise HTTPException(429, f"发送太频繁，请 {wait} 秒后再试")
         if sends_last_hour(con, account) >= SEND_HOURLY_LIMIT:
             raise HTTPException(429, "一小时内验证码发送次数过多，请稍后再试")
-        code = issue_code(con, account, purpose)
-        _send(account, code, purpose)
+        code, code_id = issue_code(con, account, purpose)
+        sent = _send(account, code, purpose)
+        con.execute("UPDATE verify_codes SET send_status=? WHERE id=?", ("success" if sent else "failed", code_id))
+        con.commit()
         message = "验证码已发送"
         sign = os.environ.get("REHAB_SMS_SIGN", "")
         if sms_only() and sign:

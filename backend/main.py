@@ -38,6 +38,7 @@ from training_reports import install_routes as install_report_routes  # noqa: E4
 from report_videos import install_routes as install_video_routes
 from visual_prescriptions import install_routes as install_prescription_routes
 from training_selection import install_routes as install_selection_routes
+from admin_console import install_routes as install_admin_routes
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = ROOT / "frontend"
@@ -136,6 +137,7 @@ install_report_routes(app, get_con, current_user, patient_in_scope)
 install_video_routes(app, get_con, current_user, patient_in_scope)
 install_prescription_routes(app, get_con, current_user, patient_in_scope)
 install_selection_routes(app, get_con, current_user)
+install_admin_routes(app, get_con, current_user)
 
 
 # ---------- 模型 ----------
@@ -636,6 +638,15 @@ def patient_get(pid: int, user=Depends(require_role("therapist", "admin")), con=
     p["sessions"] = list_sessions(con, pid, 20)
     p["alerts"] = db.rows(con.execute("SELECT * FROM alerts WHERE patient_id=? ORDER BY created_at DESC LIMIT 20", (pid,)))
     p["consent"] = db.one(con.execute("SELECT version, agreed_at, withdrawn_at FROM consents WHERE patient_id=? ORDER BY id DESC LIMIT 1", (pid,)))
+    # 患者主页展示用：关联时间（没有接受记录时退回建档时间）与患者自选动作。
+    link = db.one(con.execute(
+        "SELECT updated_at FROM care_requests WHERE patient_id=? AND therapist_id=? AND status='accepted' "
+        "ORDER BY id DESC LIMIT 1", (pid, p["therapist_id"]))) if p["therapist_id"] else None
+    p["linked_at"] = (link["updated_at"] if link else None) or p["created_at"]
+    selection = db.one(con.execute(
+        "SELECT condition, exercise_ids_json FROM patient_training_selection WHERE patient_id=?", (pid,)))
+    p["self_selection"] = ({"condition": selection["condition"], "exercise_ids": json.loads(selection["exercise_ids_json"])}
+                           if selection else None)
     db.audit(con, user["id"], "patient.view", f"patient:{pid}")
     return p
 

@@ -44,7 +44,6 @@ python3 tests/test_api.py
 | 管理员 | admin | admin123 | 本机演示用，虚构账号 |
 | 康复师 | dr.lin | lin123 | 本机演示用，虚构账号 |
 | 患者 | p.zhang | zhang123 | 本机演示用，虚构账号 |
-| 患者 | p.wu | wu123 | 本机演示用，虚构账号 |
 
 ## 文档索引
 

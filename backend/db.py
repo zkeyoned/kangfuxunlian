@@ -80,6 +80,10 @@ def ensure_columns(con) -> None:
     cols = {row[1] for row in con.execute("PRAGMA table_info(patient_training_selection)")}
     if "doses_json" not in cols:
         con.execute("ALTER TABLE patient_training_selection ADD COLUMN doses_json TEXT")
+    # 008：验证码发送结果。旧库没有这一列，新库由 007 的建表语句带上。
+    vcols = {row[1] for row in con.execute("PRAGMA table_info(verify_codes)")}
+    if vcols and "send_status" not in vcols:
+        con.execute("ALTER TABLE verify_codes ADD COLUMN send_status TEXT")
 
 
 def load_seed(con, s: dict) -> None:
