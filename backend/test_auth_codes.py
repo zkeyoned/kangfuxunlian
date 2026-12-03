@@ -93,17 +93,19 @@ class AuthCodeTest(unittest.TestCase):
         self.assertEqual(blocked.status_code, 429, blocked.text)
         self.assertIn("一小时", blocked.json()["error"])
 
-    def test_account_enumeration_response_identical(self):
+    def test_existing_and_missing_accounts_get_clear_answers(self):
         existing = "enum-exists@example.test"
         missing = "enum-missing@example.test"
         self.assertEqual(self.register(existing).status_code, 201)
-        first = self.send(existing)
-        second = self.send(missing)
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.status_code, second.status_code)
-        self.assertEqual(first.json(), second.json())
+        self.assertEqual(self.send(existing).status_code, 200)
         self.assertIn((existing, "reset"), self.codes)
+        r = self.send(missing)
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("还没注册", r.text)
         self.assertNotIn((missing, "reset"), self.codes)
+        r = self.send(existing, purpose="register")
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("已经注册过", r.text)
 
     # ---------- 校验 ----------
     def test_wrong_code_invalidates_after_five(self):

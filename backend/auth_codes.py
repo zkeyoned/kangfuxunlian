@@ -307,21 +307,25 @@ def install_routes(app, get_con, current_user):
         account, purpose = _validate(body.account, body.purpose)
         if sms_only() and not _ACCOUNT_RE.fullmatch(account):
             raise HTTPException(400, "验证码目前只能发到手机号，请填写手机号")
+        # 已注册 / 没注册直接说清楚：注册接口本来就会回「已注册」，这里再遮掩只会让人干等收不到短信（12/3 实测）。
+        exists = bool(con.execute("SELECT 1 FROM users WHERE username=? AND is_active=1", (account,)).fetchone())
+        if purpose == "register" and exists:
+            raise HTTPException(409, "这个手机号已经注册过了，请直接登录；忘了密码点「忘记密码」")
+        if purpose == "reset" and not exists:
+            raise HTTPException(404, "这个手机号还没注册，请先注册")
         wait = send_wait_seconds(con, account)
         if wait:
             raise HTTPException(429, f"发送太频繁，请 {wait} 秒后再试")
         if sends_last_hour(con, account) >= SEND_HOURLY_LIMIT:
             raise HTTPException(429, "一小时内验证码发送次数过多，请稍后再试")
         code = issue_code(con, account, purpose)
-        exists = bool(con.execute("SELECT 1 FROM users WHERE username=? AND is_active=1", (account,)).fetchone())
-        # 只有确实可能用得上时才真正发送，但无论账号是否存在，回答都完全一样。
-        if (purpose == "reset" and exists) or (purpose == "register" and not exists):
-            _send(account, code, purpose)
-        message = ("如果该手机号或邮箱可以注册，验证码已发送"
-                   if purpose == "register" else "如果账号存在，验证码已发送")
+        _send(account, code, purpose)
+        message = "验证码已发送"
         sign = os.environ.get("REHAB_SMS_SIGN", "")
         if sms_only() and sign:
             message += f"到 {account[:3]}****{account[-4:]}，短信署名【{sign}】是康师复的短信服务商，{max(1, CODE_TTL_SECONDS // 60)} 分钟内有效"
+        else:
+            message += f"，{max(1, CODE_TTL_SECONDS // 60)} 分钟内有效"
         return {"ok": True, "message": message, "expires_in": CODE_TTL_SECONDS}
 
     @app.post("/api/v1/auth/codes/verify")
