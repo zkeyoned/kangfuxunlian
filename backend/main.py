@@ -379,6 +379,8 @@ def register(body: RegisterIn, request: Request, con=Depends(get_con)):
         raise HTTPException(400, "请输入有效的手机号或邮箱")
     code_row = None
     if auth_codes.require_verify():
+        if auth_codes.sms_only() and "@" in username:
+            raise HTTPException(400, "目前只能用手机号注册（验证码通过短信发送）")
         code = (body.verify_code or "").strip()
         if not code:
             raise HTTPException(400, "请输入验证码")

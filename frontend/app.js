@@ -1194,8 +1194,14 @@ $("#forgot-form").addEventListener("submit",async event=>{
 });
 
 async function loadAuthConfig(){
-  try{const data=await api("/auth/config",{auth:false});authConfig={...authConfig,require_verify:!!data.require_verify}}
-  catch(error){authConfig={...authConfig,require_verify:false}}
+  try{const data=await api("/auth/config",{auth:false});authConfig={...authConfig,require_verify:!!data.require_verify,sms_only:!!data.sms_only}}
+  catch(error){authConfig={...authConfig,require_verify:false,sms_only:false}}
+  // 验证码走短信时只能用手机号：把输入框提示改成「手机号」
+  if(authConfig.sms_only){
+    const r=$("#register-account"),f=$("#forgot-account");
+    if(r&&authConfig.require_verify){r.placeholder="请输入手机号（用来接收验证码）";r.inputMode="tel";if(r.parentElement&&r.parentElement.firstChild&&r.parentElement.firstChild.nodeType===3)r.parentElement.firstChild.textContent="手机号"}
+    if(f){f.placeholder="请输入注册时的手机号";f.inputMode="tel";if(f.parentElement&&f.parentElement.firstChild&&f.parentElement.firstChild.nodeType===3)f.parentElement.firstChild.textContent="手机号"}
+  }
   const field=$("#register-code-field");if(!field)return;
   field.classList.toggle("hidden",!authConfig.require_verify);
   const input=$("#register-code");if(input)input.required=!!authConfig.require_verify;

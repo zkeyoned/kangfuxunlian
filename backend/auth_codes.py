@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 import db
 
-CODE_TTL_SECONDS = 600            # 验证码 10 分钟有效
+CODE_TTL_SECONDS = int(os.environ.get("REHAB_CODE_TTL") or 600)   # 验证码有效期（秒），默认 10 分钟
 CODE_MAX_ATTEMPTS = 5             # 错 5 次作废
 SEND_INTERVAL_SECONDS = 60        # 同一账号 60 秒内只能发一次
 SEND_HOURLY_LIMIT = 5             # 同一账号一小时最多 5 次
@@ -51,8 +51,54 @@ def _console_sender(account: str, code: str, purpose: str) -> None:
     _LOG.warning("验证码 code=%s account=%s purpose=%s（console 发送器，仅记录日志）", code, account, purpose)
 
 
+@register_sender("aliyun")
+def _aliyun_sender(account: str, code: str, purpose: str) -> None:
+    """阿里云号码认证服务「短信认证」SendSmsVerifyCode。只能发手机号，签名和模板必须用控制台赠送的那套。
+    环境变量：REHAB_ALIYUN_AK_ID / REHAB_ALIYUN_AK_SECRET（只给号码认证权限的 RAM 用户）、
+    REHAB_SMS_SIGN（赠送签名名称）、REHAB_SMS_TPL_REGISTER / REHAB_SMS_TPL_RESET（赠送模板 Code）。
+    验证码由我们生成后直接传给阿里云（TemplateParam 传具体值），校验仍在本服务里做。不加新依赖，自己签名请求。"""
+    import base64, json, urllib.parse, urllib.request, uuid
+    if not _ACCOUNT_RE.fullmatch(account):
+        raise ValueError("阿里云短信认证只能发手机号")
+    ak, sk = os.environ.get("REHAB_ALIYUN_AK_ID", ""), os.environ.get("REHAB_ALIYUN_AK_SECRET", "")
+    tpl = os.environ.get("REHAB_SMS_TPL_RESET" if purpose == "reset" else "REHAB_SMS_TPL_REGISTER", "")
+    sign = os.environ.get("REHAB_SMS_SIGN", "")
+    if not (ak and sk and tpl and sign):
+        raise RuntimeError("阿里云短信认证缺少配置（AK/签名/模板）")
+    params = {
+        "Action": "SendSmsVerifyCode", "Version": "2017-05-25", "Format": "JSON", "AccessKeyId": ak,
+        "SignatureMethod": "HMAC-SHA1", "SignatureVersion": "1.0", "SignatureNonce": uuid.uuid4().hex,
+        "Timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "PhoneNumber": account, "SignName": sign, "TemplateCode": tpl, "CountryCode": "86",
+        "TemplateParam": json.dumps({"code": code, "min": str(max(1, CODE_TTL_SECONDS // 60))}, ensure_ascii=False),
+        "ValidTime": str(CODE_TTL_SECONDS), "Interval": str(SEND_INTERVAL_SECONDS),
+    }
+    enc = lambda v: urllib.parse.quote(str(v), safe="-_.~")
+    canon = "&".join(f"{enc(k)}={enc(params[k])}" for k in sorted(params))
+    to_sign = "GET&%2F&" + enc(canon)
+    params["Signature"] = base64.b64encode(hmac.new((sk + "&").encode(), to_sign.encode(), hashlib.sha1).digest()).decode()
+    url = "https://dypnsapi.aliyuncs.com/?" + "&".join(f"{enc(k)}={enc(v)}" for k, v in params.items())
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:   # 阿里云出错时也回 JSON
+        data = json.loads(e.read().decode("utf-8", "replace") or "{}")
+    if data.get("Code") != "OK":
+        raise RuntimeError(f"阿里云短信认证发送失败：{data.get('Code')} {data.get('Message')}")
+    _LOG.info("验证码短信已发出 account=%s****%s purpose=%s", account[:3], account[-4:], purpose)
+
+
+def sender_name() -> str:
+    return (os.environ.get("REHAB_CODE_SENDER") or "console").strip() or "console"
+
+
+def sms_only() -> bool:
+    """用短信发验证码时只能收手机号（邮箱收不到）。"""
+    return sender_name() == "aliyun"
+
+
 def _send(account: str, code: str, purpose: str) -> None:
-    name = (os.environ.get("REHAB_CODE_SENDER") or "console").strip() or "console"
+    name = sender_name()
     sender = SENDERS.get(name)
     if not sender:
         _LOG.warning("未知验证码发送器 %s，回退 console", name)
@@ -253,11 +299,14 @@ def install_routes(app, get_con, current_user):
 
     @app.get("/api/v1/auth/config")
     def auth_config():
-        return {"require_verify": require_verify(), "code_expires_in": CODE_TTL_SECONDS}
+        return {"require_verify": require_verify(), "code_expires_in": CODE_TTL_SECONDS,
+                "sms_only": sms_only(), "sms_sign": os.environ.get("REHAB_SMS_SIGN", "") if sms_only() else ""}
 
     @app.post("/api/v1/auth/codes/send")
     def send_code(body: SendCodeIn, con=Depends(get_con)):
         account, purpose = _validate(body.account, body.purpose)
+        if sms_only() and not _ACCOUNT_RE.fullmatch(account):
+            raise HTTPException(400, "验证码目前只能发到手机号，请填写手机号")
         wait = send_wait_seconds(con, account)
         if wait:
             raise HTTPException(429, f"发送太频繁，请 {wait} 秒后再试")
@@ -270,6 +319,9 @@ def install_routes(app, get_con, current_user):
             _send(account, code, purpose)
         message = ("如果该手机号或邮箱可以注册，验证码已发送"
                    if purpose == "register" else "如果账号存在，验证码已发送")
+        sign = os.environ.get("REHAB_SMS_SIGN", "")
+        if sms_only() and sign:
+            message += f"到 {account[:3]}****{account[-4:]}，短信署名【{sign}】是康师复的短信服务商，{max(1, CODE_TTL_SECONDS // 60)} 分钟内有效"
         return {"ok": True, "message": message, "expires_in": CODE_TTL_SECONDS}
 
     @app.post("/api/v1/auth/codes/verify")
