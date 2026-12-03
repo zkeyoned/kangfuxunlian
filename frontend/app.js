@@ -1151,7 +1151,7 @@ async function requestCode(account,purpose,button,errorSelector,hintSelector){
   const label=button.textContent;button.disabled=true;button.textContent="发送中…";
   try{
     const result=await api("/auth/codes/send",{method:"POST",auth:false,body:{account:normalized,purpose}});
-    setFieldError(hintSelector,result.message||"如果账号存在，验证码已发送");
+    setFieldError(hintSelector,result.message||"验证码已发送");
     startSendCountdown(button,60);
   }catch(error){
     const message=error instanceof TypeError?"暂时连不上服务器，请检查网络后重试。":error.message;
