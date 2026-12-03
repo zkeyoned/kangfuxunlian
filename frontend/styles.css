@@ -380,6 +380,19 @@ input:focus,select:focus,textarea:focus{outline:0;border-color:var(--brand);box-
 .demo-accounts button:hover{background:var(--chip)}
 .demo-accounts b{font-size:14px;font-weight:600}
 .demo-accounts span{color:var(--muted);font:14px/1.6 var(--num)}
+.field-error{display:block;min-height:0;margin-top:2px;color:var(--danger);font-size:13px;font-weight:400;line-height:1.45}
+.field-error:empty{display:none}
+.field-hint{display:block;min-height:0;margin-top:2px;color:var(--brand);font-size:13px;line-height:1.45}
+.field-hint:empty{display:none}
+.password-field{position:relative;display:block}
+.password-field input{width:100%;padding-right:58px}
+.password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);min-width:48px;height:38px;padding:0 10px;border:0;border-radius:16px;background:transparent;color:var(--brand);font-size:13px;font-weight:600}
+.password-toggle:hover{background:var(--brand-soft)}
+.code-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.code-row input{min-width:0;width:100%}
+.code-button{height:48px;border-radius:var(--radius-s);white-space:nowrap}
+.auth-switch-sep{margin:0 6px;color:var(--faint)}
+.login-form input{scroll-margin-bottom:120px}
 
 /* 电脑与平板：登录页一屏装下，不滚动 */
 @media (min-width:761px){
@@ -600,11 +613,12 @@ body.training-open{overflow:hidden}
   .followup-list article{grid-template-columns:1fr}
   .report-set{grid-template-columns:1fr}
   .report-set>button,.report-set>a,.report-set>span.status{grid-column:1;grid-row:auto;justify-self:start;margin-top:6px}
-  .login-screen{grid-template-columns:1fr}
+  .login-screen{grid-template-columns:1fr;overflow-x:clip}
   .login-brand-panel{min-height:auto;padding:24px 20px;gap:32px}
   .login-intro h1{font-size:30px}
   .login-trust{display:none}
-  .login-form-panel{min-height:auto;padding:24px 20px 56px}
+  .login-form-panel{min-height:auto;padding:24px 20px calc(56px + env(safe-area-inset-bottom))}
+  .password-toggle{height:40px}
   .demo-accounts button{grid-template-columns:1fr;gap:0}
   .guide-dialog{padding:24px 18px}
   .dialog-actions{display:grid;grid-template-columns:1fr}

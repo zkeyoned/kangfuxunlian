@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, field_validator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import db  # noqa: E402
+import auth_codes  # noqa: E402
 from scoring import DEFAULT_WEIGHTS, score_item  # noqa: E402
 from care_links import install_routes as install_care_routes  # noqa: E402
 from care_messages import install_routes as install_message_routes  # noqa: E402
@@ -128,6 +129,7 @@ def patient_in_scope(con, user: dict, patient_id: int) -> dict:
     return p
 
 
+auth_codes.install_routes(app, get_con, current_user)
 install_care_routes(app, get_con, current_user)
 install_message_routes(app, get_con, current_user)
 install_report_routes(app, get_con, current_user, patient_in_scope)
@@ -167,6 +169,7 @@ class RegisterIn(PasswordPolicy):
     password: str = Field(min_length=5, max_length=15)
     display_name: str = Field(min_length=1, max_length=50)
     role: str = "patient"
+    verify_code: Optional[str] = Field(default=None, max_length=16)
 
 
 class SessionStart(BaseModel):
@@ -374,6 +377,17 @@ def register(body: RegisterIn, request: Request, con=Depends(get_con)):
         raise HTTPException(400, "姓名和密码不能为空")
     if not (re.fullmatch(r"1[3-9]\d{9}", username) or re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", username)):
         raise HTTPException(400, "请输入有效的手机号或邮箱")
+    code_row = None
+    if auth_codes.require_verify():
+        if auth_codes.sms_only() and "@" in username:
+            raise HTTPException(400, "目前只能用手机号注册（验证码通过短信发送）")
+        code = (body.verify_code or "").strip()
+        if not code:
+            raise HTTPException(400, "请输入验证码")
+        ok, _reason, row_id = auth_codes.verify_code(con, username, "register", code)
+        if not ok:
+            raise HTTPException(400, "验证码错误或已过期，请重新获取")
+        code_row = row_id
     password_hash = db.hash_password(body.password)
     try:
         # Lock through duplicate check and all inserts, including the audit row.
@@ -386,6 +400,8 @@ def register(body: RegisterIn, request: Request, con=Depends(get_con)):
                 "INSERT INTO users(institution_id,role,username,password_hash,display_name) VALUES(?,?,?,?,?)",
                 (institution_id, "patient", username, password_hash, name)).lastrowid
             con.execute("INSERT INTO patients(user_id,institution_id) VALUES(?,?)", (uid, institution_id))
+            if code_row:
+                con.execute("UPDATE verify_codes SET used=1 WHERE id=?", (code_row,))
             con.execute("INSERT INTO audit_logs(user_id,action,target,ip) VALUES(?,?,?,?)",
                         (uid, "register", f"user:{uid}", request.client.host if request.client else None))
     except sqlite3.IntegrityError:
@@ -398,10 +414,20 @@ def login(body: LoginIn, request: Request, con=Depends(get_con)):
     username = body.username.strip()
     if "@" in username:
         username = username.lower()
+    ip = request.client.host if request.client else None
+    locked = auth_codes.login_locked_seconds(username, ip)
+    if locked:
+        return JSONResponse(status_code=429, content={
+            "error": auth_codes.lock_message(locked), "code": "LOGIN_LOCKED", "retry_after_seconds": locked})
     u = db.one(con.execute("SELECT * FROM users WHERE username=? AND is_active=1", (username,)))
     if not u or not db.verify_password(body.password, u["password_hash"]):
-        db.audit(con, None, "login.fail", f"user:{body.username}", ip=request.client.host if request.client else None)
+        locked = auth_codes.record_login_failure(username, ip)
+        db.audit(con, None, "login.fail", f"user:{body.username}", ip=ip)
+        if locked:
+            return JSONResponse(status_code=429, content={
+                "error": auth_codes.lock_message(locked), "code": "LOGIN_LOCKED", "retry_after_seconds": locked})
         raise HTTPException(401, "用户名或密码错误")
+    auth_codes.clear_login_failures(username, ip)
     if not valid_password(body.password):
         return JSONResponse(status_code=403,content={"error":"原密码不符合新规则，请重新设置5–15位且包含字母和数字的密码", "code":"PASSWORD_RESET_REQUIRED"})
     tok = db.issue_token(con, u["id"])
