@@ -92,6 +92,8 @@ STAMP=$(date +%Y%m%d%H%M%S)
 if [ -f frontend/index.html ]; then
   sed -E -i "s#src=\"(app|frame-queue|subject-lock)\.js(\?[^\"]*)?\"#src=\"\1.js?v=$STAMP\"#g" frontend/index.html
   sed -i "s#href=\"styles.css\"#href=\"styles.css?v=$STAMP\"#g" frontend/index.html
+  # 开发者后台页面同样要打版本戳，否则部署后最长 4 小时拿到旧样式（Cloudflare 缓存 max-age=14400）
+  [ -f frontend/admin.html ] && sed -i -E -e "s#href=\"styles.css(\?v=[^\"]*)?\"#href=\"styles.css?v=$STAMP\"#g" -e "s#src=\"admin.js(\?v=[^\"]*)?\"#src=\"admin.js?v=$STAMP\"#g" frontend/admin.html
   # 其它同页脚本（如 subject-lock.js）可能自带固定版本号，一并换成本次部署的戳，
   # 否则它们更新后访客仍会命中旧缓存。
   sed -i -E "s#src=\"([a-z-]+\.js)(\?v=[^\"]*)?\"#src=\"\1?v=$STAMP\"#g" frontend/index.html

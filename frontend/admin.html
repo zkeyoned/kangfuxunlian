@@ -43,12 +43,34 @@
       <button class="admin-tab" type="button" data-tab="audit">审计日志</button>
     </nav>
 
-    <section id="panel-overview" class="admin-panel active">
-      <h2>概览</h2>
-      <p class="admin-hint">只给数量，不展示消息正文、训练录像、密码哈希或验证码。</p>
-      <div id="overview-cards" class="admin-cards"></div>
-      <h3 style="margin:18px 0 10px;font-size:16px">今天 / 最近 7 天</h3>
-      <div id="overview-activity"></div>
+    <section id="panel-overview" class="admin-panel active dash">
+      <div class="dash-head">
+        <div><h2>概览</h2><p class="admin-hint" id="dash-time">正在读取…</p></div>
+        <div class="dash-seg" id="dash-range"><button type="button" data-days="7">7 天</button><button type="button" data-days="30" class="on">30 天</button><button type="button" data-days="90">90 天</button></div>
+      </div>
+      <div id="dash-kpis" class="dash-kpis"></div>
+      <div class="dash-grid">
+        <div class="dash-card dash-wide">
+          <div class="dash-card-h"><h3>趋势</h3><div class="dash-seg" id="dash-series"></div></div>
+          <div id="dash-chart" class="dash-chart"></div>
+        </div>
+        <div class="dash-card">
+          <div class="dash-card-h"><h3>需要注意</h3></div>
+          <ul id="dash-attention" class="dash-list"></ul>
+        </div>
+        <div class="dash-card dash-wide">
+          <div class="dash-card-h"><h3>转化漏斗</h3><span class="dash-sub">患者从注册到坚持训练，每一步还剩多少人</span></div>
+          <div id="dash-funnel"></div>
+        </div>
+        <div class="dash-card">
+          <div class="dash-card-h"><h3>最近注册</h3></div>
+          <ul id="dash-signups" class="dash-list"></ul>
+        </div>
+        <div class="dash-card dash-full">
+          <div class="dash-card-h"><h3>最近动态</h3><span class="dash-sub">只记做了什么，不含消息内容</span></div>
+          <ul id="dash-feed" class="dash-feed"></ul>
+        </div>
+      </div>
       <p id="overview-status" class="admin-error" role="status"></p>
     </section>
 
